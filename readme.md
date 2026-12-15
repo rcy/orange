@@ -20,7 +20,7 @@ One folder per state. Moving a file changes its state. `mv` is atomic on the sam
 |---|---|---|
 | `0-draft/` | me | Scratch space. tick never looks here. |
 | `1-ready/` | queue | Ready for the agent to plan. I move files here when they're done. |
-| `2-planning/` | tick | Claimed. The agent is planning it right now. |
+| `2-planning/` | tick | Claimed. The item's worktree is created, and the agent is planning in it right now. |
 | `3-planned/` | me | Plan appended, waiting for my review. |
 | `4-ready/` | queue | Plan approved, ready for the agent to implement. |
 | `5-hacking/` | tick | Claimed. The agent is implementing it in a worktree. |
@@ -61,7 +61,9 @@ Project conventions stay in the repo's `CLAUDE.md`. If an approved plan is worth
 - **tick (plain Go, no LLM):** finds work, makes every state change, runs the agent, saves its output.
 - **Agent (`claude -p`):** turns a request plus a codebase into a plan, or a plan into code changes. It doesn't know folders or a pipeline exist. It never moves files, and it never runs git.
 
-The planner returns the plan as its final output, and tick appends it to the file. So the planner needs **no write access** at all.
+The planner returns the plan as its final output, and tick appends it to the file. So the planner needs **no write access** at all. If the item has a `test:` line, the planner can also run that one command (`Bash(<test>:*)`), for example to see what currently passes or fails.
+
+The planner runs in the item's worktree, never in my checkout. tick creates the worktree when it claims the item from `1-ready/`, and it lives until the merge stage removes it. So the planner sees a clean tree without my uncommitted edits, plans against exactly the tree the implementer will build on, and can run tests without touching my checkout. Tripwires while planning: my checkout must not change at all. In the worktree, tracked files and `HEAD` must not change, but untracked files (test output) are allowed. A failed plan keeps its worktree, and the next run reuses it.
 
 ### Execution model
 
@@ -71,7 +73,7 @@ The planner returns the plan as its final output, and tick appends it to the fil
 
 ### Implement stage
 
-- For each item in `4-ready/`: claim it into `5-hacking/`, then create or reuse a **git worktree** inside the target repo at `<repo>/.worktrees/<item>` on branch `orange/<item>`, branched from the repo's current `HEAD`. tick adds `/.worktrees/` to the repo's `.git/info/exclude` (local, never committed), so the worktrees don't show in `git status`. Your own checkout's files are never touched.
+- For each item in `4-ready/`: claim it into `5-hacking/`, then reuse the item's **git worktree** from planning (or create it, for an item that skipped planning) inside the target repo at `<repo>/.worktrees/<item>` on branch `orange/<item>`, branched from the repo's `HEAD` at the time it's created (normally when planning starts). tick adds `/.worktrees/` to the repo's `.git/info/exclude` (local, never committed), so the worktrees don't show in `git status`. Your own checkout's files are never touched.
 - The agent gets `Read, Grep, Glob, Edit, Write` and `Bash`. The permission rules limit Bash to the item's `test:` command (`Bash(<test>:*)`) plus `rm`, `mv` and `mkdir` (`Bash(rm:*)`, `Bash(mv:*)`, `Bash(mkdir:*)`, for deleting, moving and renaming files and creating directories), and `dontAsk` denies everything else. Tested: all three work inside the worktree, and Claude Code's path checks deny them for absolute paths and `../` escapes outside it (in either direction for `mv`, and through a subdirectory like `newdir/../../..` for `mkdir`). `--restricted` confines file edits to the worktree. The run is capped by `--max-turns 150` and `--max-budget-usd` (`-budget`, default $5).
 - It ends with a structured verdict (`--json-schema`): `status: done|blocked`, a summary, questions, and a commit message.
 - **blocked** → tick appends `## Blocked` with the agent's questions and moves the item to `6-blocked/`. The worktree keeps any partial work.
@@ -102,7 +104,7 @@ To ask for changes, I add a `## Feedback` section to a planned item and move it 
 - `--allowedTools` controls *permission*, not *availability*. Unlisted tools still exist. Calls that need no approval (reads in the working directory, read-only shell commands, subagents) run anyway.
 - `--permission-mode dontAsk` denies anything that would prompt. That's fail-closed only for calls that *need* approval. Anything my inherited config already approves goes straight through.
 - Deny rules accept globs (`"*"`, `"mcp__*"`). Allow rules accept globs only after a server prefix (`mcp__github__*`). Deny always beats allow, so `--disallowedTools "*"` plus an allowlist gives you no tools at all.
-- **Current mitigation in tick (planner):** `--restricted --tools "Read,Grep,Glob" --allowedTools "Read,Grep,Glob" --disallowedTools "mcp__*" --strict-mcp-config --permission-mode dontAsk --max-turns 40`. `--tools` limits which built-in tools *exist*, not just which are permitted. `--strict-mcp-config` with no `--mcp-config` loads no MCP servers. `--restricted` ignores user/project/local settings files, so inherited allow rules don't apply. A test run's init event showed only `Glob, Grep, Read` and no MCP servers. Skills and subagents are still listed, but without the `Skill`/`Agent` tools they can't be invoked.
+- **Current mitigation in tick (planner):** `--restricted --tools "Read,Grep,Glob"` (plus `Bash`, limited to the `test:` command, when the item has one) `--allowedTools "Read,Grep,Glob" --disallowedTools "mcp__*" --strict-mcp-config --permission-mode dontAsk --max-turns 40`. `--tools` limits which built-in tools *exist*, not just which are permitted. `--strict-mcp-config` with no `--mcp-config` loads no MCP servers. `--restricted` ignores user/project/local settings files, so inherited allow rules don't apply. A test run's init event showed only `Glob, Grep, Read` and no MCP servers. Skills and subagents are still listed, but without the `Skill`/`Agent` tools they can't be invoked.
 - **Still an option:** `--bare`. It skips auto-discovery of hooks, skills, commands, subagents, MCP servers, memory and `CLAUDE.md`, and loads only what's passed with flags (`--mcp-config`, `--append-system-prompt-file`, `--settings`). Tradeoffs: it requires `ANTHROPIC_API_KEY` (no subscription login), it still reads settings files and their permission rules, and `CLAUDE.md` has to be passed in explicitly.
 - **Enforced checks in tick:** (1) it runs with `--output-format stream-json --verbose`, and if the `system/init` event shows any tool outside the stage's list (planner: `Read,Grep,Glob`; implementer: those plus `Edit,Write,Bash` and the `StructuredOutput` tool that `--json-schema` adds) or any MCP server, tick aborts the run (it kills claude's whole process group, then sweeps the group again after exit to catch a child forked mid-kill) and the item fails. (2) It compares `git status --porcelain` in the target repo before and after the run, and fails the item if anything changed. (3) It accepts the output only if the final `result` event has `subtype: success` and `is_error: false`.
 - **Note:** the shell has `ANTHROPIC_API_KEY` set, which disables claude.ai connectors. The Makefile blanks it so runs use the subscription login. Tested that way, `--strict-mcp-config` still loaded no MCP servers, and the init check would catch it if one ever did.

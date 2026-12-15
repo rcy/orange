@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 // The only tools the planner may have. The init event must match this.
+// If the item has a `test:` command, Bash is added, limited by permission
+// rules to that command.
 var plannerTools = []string{"Read", "Grep", "Glob"}
 
 const defaultPlanPrompt = `You are a planning agent. The work item below describes something to build
@@ -46,26 +49,61 @@ func (q queue) planItem(name, prompt string) (err error) {
 		fmt.Fprintln(os.Stderr, msg)
 	}()
 
+	fm, err := frontmatter(item)
+	if err != nil {
+		return err
+	}
 	repo, err := repoFor(item)
 	if err != nil {
 		return err
 	}
 
-	logPath = logPathFor(q.logDir, name, "plan")
-	fmt.Printf("tick: planning %s in %s\n", name, repo)
+	tools := plannerTools
+	allowed := plannerTools
+	if testCmd := fm["test"]; testCmd != "" {
+		tools = append(slices.Clone(plannerTools), "Bash")
+		allowed = append(slices.Clone(plannerTools), fmt.Sprintf("Bash(%s:*)", testCmd))
+		prompt += "\nYou can run the repository's test command, and no other shell command:\n\n    " + testCmd + "\n"
+	}
 
+	// The item's worktree is created here, at planning, and lives until the
+	// merge stage removes it. The planner never runs in your checkout.
+	slug := slugFor(name)
+	branch := "orange/" + slug
+	wt, err := worktreePath(repo, slug)
+	if err != nil {
+		return err
+	}
+	if err := ensureWorktree(repo, wt, branch); err != nil {
+		return err
+	}
+
+	logPath = logPathFor(q.logDir, name, "plan")
+	fmt.Printf("tick: planning %s in %s (branch %s)\n", name, wt, branch)
+
+	// Tripwires: your checkout must not change at all. In the worktree,
+	// tracked files and HEAD must not change; untracked files (test output)
+	// are allowed.
 	before, err := git(repo, "status", "--porcelain")
+	if err != nil {
+		return err
+	}
+	wtBefore, err := git(wt, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return err
+	}
+	headBefore, err := git(wt, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
 
 	result, runErr := agentRun{
-		dir:      repo,
+		dir:      wt,
 		stdin:    item,
 		prompt:   prompt,
 		logPath:  logPath,
-		tools:    plannerTools,
-		allowed:  plannerTools,
+		tools:    tools,
+		allowed:  allowed,
 		maxTurns: "40",
 	}.run()
 
@@ -76,7 +114,18 @@ func (q queue) planItem(name, prompt string) (err error) {
 	}
 	if before != after {
 		fmt.Fprintf(os.Stderr, "tick: git status before:\n%s\ntick: git status after:\n%s\n", before, after)
-		return errors.New("repo working tree changed during planning")
+		return errors.New("main checkout changed during planning")
+	}
+	wtAfter, err := git(wt, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return err
+	}
+	if wtBefore != wtAfter {
+		fmt.Fprintf(os.Stderr, "tick: worktree status before:\n%s\ntick: worktree status after:\n%s\n", wtBefore, wtAfter)
+		return errors.New("tracked files in the worktree changed during planning")
+	}
+	if headAfter, err := git(wt, "rev-parse", "HEAD"); err != nil || headAfter != headBefore {
+		return errors.New("HEAD moved in the worktree during planning")
 	}
 	if runErr != nil {
 		return runErr
