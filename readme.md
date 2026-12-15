@@ -68,8 +68,8 @@ The planner runs in the item's worktree, never in my checkout. tick creates the 
 ### Execution model
 
 - At the end of every run, tick lists the items waiting on me (in `3-planned/`, `6-blocked/`, `7-review/` and `9-blocked/`), one per line as `/full/path:LINE: folder: what to do`. That's the compiler-error format, so in an Emacs compilation buffer (`M-x compile RET ./tick`) each line is highlighted and clickable. LINE is the item's last `## ` heading, so a click lands on the newest plan, `Blocked` note or `Implemented` note.
-- tick is a one-shot run: it processes everything in `ready/` one item at a time, then exits. I run it by hand for now. A polling loop or file watcher (`watchexec`, `fswatch`, `inotifywait`) can come later.
-- For each item: `mv ready → planning`, run `claude -p` and **block** until it exits, append the plan, `mv planning → planned`. The process exiting is the "done" signal.
+- tick is a one-shot run: it processes everything in `1-ready/`, `4-ready/` and `8-commit/` one item at a time, then exits. I run it by hand for now. A polling loop or file watcher (`watchexec`, `fswatch`, `inotifywait`) can come later.
+- For each planning item: `mv 1-ready → 2-planning`, run `claude -p` and **block** until it exits, append the plan, `mv 2-planning → 3-planned`. The process exiting is the "done" signal. The other stages work the same way: claim by moving, run, move to the next folder.
 - Parallelism (one background worker per item, with a cap) is deferred.
 
 ### Implement stage
@@ -115,7 +115,7 @@ The real history of a review loop (the feedback, the blocked questions and answe
 
 ### Revisions
 
-To ask for changes, I add a `## Feedback` section to a planned item and move it back to `ready/`. The planner sees the earlier plan plus my feedback and writes a revised plan. Open questions from the planner go in the plan, under "Risks and open questions".
+To ask for changes, I add a `## Feedback` section to a planned item and move it back to `1-ready/`. The planner sees the earlier plan plus my feedback and writes a revised plan. Open questions from the planner go in the plan, under "Risks and open questions".
 
 ## Safety findings (important)
 
@@ -144,12 +144,23 @@ To ask for changes, I add a `## Feedback` section to a planned item and move it 
 
 Large jobs, like a refactor that should land in stages, should be broken into sub-items. The planner is the place to decide that: it already reads the codebase and judges the approach, and "this is too big for one step" is a planning judgment. Squashing fits this well: each step lands on `main` as its own small, bisectable commit.
 
-- **Split as a planner outcome.** The planner gets a structured verdict (`--json-schema`, as the implementer has): either `plan` or `split`. A split is a list of steps, each with a title and a request. tick writes them out as item files. The agent still never touches files.
-- **The split is a human gate.** The parent lands in `3-planned/` with the proposed steps, and I approve it the same way as a plan. Only then does tick create the child items. This is where I'd say "merge steps 2 and 3" or "do X first".
-- **Plan each step just in time.** A child starts in `1-ready/` with only its request, and gets planned only after the step before it is merged, so its plan reads the real code rather than guessing what the earlier step will produce. Children carry an `after:` key (the item they depend on), and tick only picks up an item once that dependency is in `A-done/`.
-- **Parent tracking.** Children carry a `parent:` key. The parent waits in a "waiting on children" state, which needs a folder, and finishes when its last child lands. Its file becomes the record of the whole job.
+**A split parent never does any code work itself.** Its job is the decision (the split I approved) and the record. Anything that touches code is a step, including a final cleanup like "remove the old API once everything has moved". So every commit on `main` comes from exactly one item. A parent produces no commit; each child's squash commit gets an `Orange-Parent:` trailer next to its `Orange-Item:`.
+
+**Flow:**
+
+1. **Planning decides.** The planner gets a structured verdict (`--json-schema`, as the implementer has): either `plan` or `split`. For a split, tick appends the steps under `## Split (timestamp)` instead of `## Plan (timestamp)`. tick picks the heading, so it always knows which is which. Each step is a `### Step N: <title>` subsection with the step's request below it. The parent goes to `3-planned/` as usual.
+2. **I review the split.** This is where I'd say "merge steps 2 and 3" or "do X first", either as `## Feedback` (sent back to `1-ready/` for a revised split, or a plain plan instead) or by editing the steps directly.
+3. **Approval = moving it to `4-ready/`.** In `4-ready/`, the *latest* `## Plan` or `## Split` heading decides what happens. A plan is implemented as today. For a split, tick:
+   - reads the `### Step` subsections **as they are in the file then**, so my edits count, and creates one child item per step in `1-ready/`. Each child has the parent's `repo:`, `test:` and `base:`, plus `parent: <parent>`, and from step 2 on, `after: <previous step>`. Its body is the step's request.
+   - removes the parent's worktree and branch. Planning created them, but they're unused; the branch has no commits, so the safe `git branch -d` works.
+   - appends `## Split into` (the list of children) and moves the parent to **`4-split/`**. It can't stay in `4-ready/`, or tick would pick it up again every run. The name sorts right next to `4-ready/`, where the parent left the main line, and says why it's there; tick looks folders up by exact name, so sharing the `4` is fine. `4-split/` is tick-owned (like `2-planning/` and `5-hacking/`), so it isn't on the end-of-run "waiting for you" list.
+4. **Children run just in time.** A child is an ordinary item, but tick only picks it up from `1-ready/` once its `after:` dependency is in `A-done/`. So each step is planned after the previous one is merged, and its plan reads the real code instead of guessing what the earlier step will produce. tick lists children that are waiting with their dependency ("waiting on <step>"), so it's clear why they aren't moving.
+5. **The parent finishes** when all its children are in `A-done/`: tick appends a summary (each child and its commit on `main`) and moves the parent to `A-done/`. Its file is the record of the whole job.
+
+**Also:**
 - **Steps can be split again** (a child's planner may split it), with a depth limit. Every split is still a human gate.
 - **Later:** independent steps (no `after:` chain between them) could run in parallel once tick supports parallelism.
+- **A stuck child keeps the parent waiting.** The parent stays in `4-split/` until every child is in `A-done/`. When one of its children is in `6-blocked/` or `9-blocked/`, the end-of-run "waiting for you" list also shows the parent, naming the stuck child, so a stalled job is visible from both ends.
 
 ## Next steps
 
