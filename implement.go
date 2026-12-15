@@ -66,9 +66,9 @@ type implementResult struct {
 }
 
 // implementItem implements one claimed item in its own worktree. On success
-// it commits on the item's branch and moves the item to 7-review. If the
+// it commits on the item's branch and moves the item to 7-REVIEW-CODE. If the
 // agent reports it is blocked, or anything fails, it appends a "Blocked"
-// section and moves the item to 6-blocked, returning an error.
+// section and moves the item to 6-BUILD-BLOCKED, returning an error.
 func (q queue) implementItem(name, prompt, budget string) (err error) {
 	item := filepath.Join(q.hacking, name)
 	var (
@@ -146,7 +146,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	// Bring the branch up to date with the base before the agent starts. On
 	// a first run this is a fast-forward. A conflict means concurrent work
 	// collided: the merge is aborted and a human looks at it.
-	synced, conflict, err := syncWithBase(wt, base, branch, "4-ready/")
+	synced, conflict, err := syncWithBase(wt, base, branch, folder(q.approved))
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 				blockedBody += "\n- " + qn
 			}
 		}
-		blockedBody += "\n\nAnswer below, then move this file back to 4-ready/."
+		blockedBody += "\n\nAnswer below, then move this file back to " + folder(q.approved) + "."
 		return errors.New("agent reported it is blocked")
 	}
 

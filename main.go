@@ -1,24 +1,28 @@
-// tick — process every item waiting in 1-ready/, 4-ready/ and 8-commit/, then exit.
+// tick — process every item waiting in 1-plan/, 4-build/ and 8-merge/, then exit.
+//
+// Folder names say who acts next: CAPITALS are your turn, a double dash
+// (--) is tick's (never put files there), and single-dash lowercase folders
+// are where you move work in.
 //
 // Plan stage:
 //
-//	0-draft/     you write here; tick never looks at it
-//	1-ready/     you move a file here when it's ready to be planned
-//	2-planning/  tick moves it here while Claude plans it (the "lock")
-//	3-planned/   tick moves it here when the plan is appended; your turn
+//	0-draft/          you write here; tick never looks at it
+//	1-plan/           you move a file here to have it planned
+//	2--planning/      tick: Claude is planning it in the item's worktree
+//	3-REVIEW-PLAN/    your turn: review the appended plan
 //
-// Implement stage:
+// Build stage:
 //
-//	4-ready/     you move a planned file here when it's ready to implement
-//	5-hacking/   tick moves it here while Claude implements it in a worktree
-//	6-blocked/   Claude has questions, or the run/tests failed; your turn
-//	7-review/    implemented and committed on the item's branch; your turn
+//	4-build/          you move a reviewed plan here to have it built
+//	5--building/      tick: Claude is implementing it in the worktree
+//	6-BUILD-BLOCKED/  your turn: questions, a failed run, or a merge conflict
+//	7-REVIEW-CODE/    your turn: implemented and committed on the item's branch
 //
 // Merge stage (no agent):
 //
-//	8-commit/    you move a reviewed file here to accept the work
-//	9-blocked/   the merge couldn't go ahead safely; a note says why
-//	A-done/      merged into main; worktree removed, branch deleted
+//	8-merge/          you move reviewed work here to land it on main
+//	9-MERGE-BLOCKED/  your turn: the merge couldn't go ahead safely
+//	A--done/          tick: squashed into main; worktree and branch removed
 //
 // Each item is a markdown file whose frontmatter names the target repo, and
 // for the implement stage the test command:
@@ -29,8 +33,8 @@
 //	---
 //	Add a dark mode toggle to the settings page...
 //
-// A failed plan goes back to 1-ready/. A failed implementation goes to
-// 6-blocked/ with the reason appended. tick exits non-zero if anything
+// A failed plan goes back to 1-plan/. A failed implementation goes to
+// 6-BUILD-BLOCKED/ with the reason appended. tick exits non-zero if anything
 // failed. Items run one at a time.
 //
 // The queue directory is -dir, else $AGENTS_DIR, else the current directory.
@@ -62,16 +66,16 @@ type queue struct {
 func newQueue(dir string) queue {
 	return queue{
 		draft:          filepath.Join(dir, "0-draft"),
-		ready:          filepath.Join(dir, "1-ready"),
-		planning:       filepath.Join(dir, "2-planning"),
-		planned:        filepath.Join(dir, "3-planned"),
-		approved:       filepath.Join(dir, "4-ready"),
-		hacking:        filepath.Join(dir, "5-hacking"),
-		blocked:        filepath.Join(dir, "6-blocked"),
-		review:         filepath.Join(dir, "7-review"),
-		accepted:       filepath.Join(dir, "8-commit"),
-		mergeBlocked:   filepath.Join(dir, "9-blocked"),
-		done:           filepath.Join(dir, "A-done"),
+		ready:          filepath.Join(dir, "1-plan"),
+		planning:       filepath.Join(dir, "2--planning"),
+		planned:        filepath.Join(dir, "3-REVIEW-PLAN"),
+		approved:       filepath.Join(dir, "4-build"),
+		hacking:        filepath.Join(dir, "5--building"),
+		blocked:        filepath.Join(dir, "6-BUILD-BLOCKED"),
+		review:         filepath.Join(dir, "7-REVIEW-CODE"),
+		accepted:       filepath.Join(dir, "8-merge"),
+		mergeBlocked:   filepath.Join(dir, "9-MERGE-BLOCKED"),
+		done:           filepath.Join(dir, "A--done"),
 		logDir:         filepath.Join(dir, "logs"),
 		planPromptFile: filepath.Join(dir, "prompts", "plan.md"),
 		implPromptFile: filepath.Join(dir, "prompts", "implement.md"),
@@ -232,6 +236,9 @@ func (q queue) setup() error {
 	}
 	return nil
 }
+
+// folder returns a queue folder's name as shown to people, e.g. "4-build/".
+func folder(dir string) string { return filepath.Base(dir) + "/" }
 
 // mdFiles returns the sorted *.md files in dir.
 func mdFiles(dir string) []string {

@@ -13,8 +13,8 @@ const defaultBase = "main"
 // commitItem lands an accepted item on the base branch (main, or `base:` from
 // the frontmatter) as a single squashed commit with a clean message, then
 // removes the item's worktree and deletes its branch. On success the item
-// moves to A-done/. If it can't go ahead safely, it gets a note and moves to
-// 9-blocked/. No agent is involved.
+// moves to A--done/. If it can't go ahead safely, it gets a note and moves to
+// 9-MERGE-BLOCKED/. No agent is involved.
 //
 // Steps:
 //  1. Merge the base into the branch, in the worktree (the same sync the
@@ -40,7 +40,7 @@ func (q queue) commitItem(name string) (err error) {
 		}
 		body := blockedBody
 		if body == "" {
-			body = fmt.Sprintf("tick could not merge this item: %v\n\nFix it, then move this file back to 8-commit/.", err)
+			body = fmt.Sprintf("tick could not merge this item: %v\n\nFix it, then move this file back to %s.", err, folder(q.accepted))
 		}
 		if apErr := appendSection(item, blockedHeading, body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
@@ -107,7 +107,7 @@ func (q queue) commitItem(name string) (err error) {
 
 	// 1. Bring the branch up to date with the base, in the worktree.
 	if haveWorktree {
-		synced, conflict, err := syncWithBase(wt, base, branch, "8-commit/")
+		synced, conflict, err := syncWithBase(wt, base, branch, folder(q.accepted))
 		if err != nil {
 			return err
 		}
