@@ -242,11 +242,6 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 			return fmt.Errorf("agent reported done, but the branch has no changes compared to %s", base)
 		}
 	}
-	branchFiles, err := git(wt, "diff", "--name-status", base, "HEAD")
-	if err != nil {
-		return err
-	}
-
 	// Tests are a hard gate, run by tick, not trusted from the agent.
 	if out, err := runTests(wt, testCmd); err != nil {
 		return fmt.Errorf("agent reported done, but `%s` failed: %v\n\n```text\n%s\n```", testCmd, err, tail(out, 60))
@@ -272,6 +267,11 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 			return err
 		}
 		committed = fmt.Sprintf("No new changes in this run: the work was already on branch `%s` (at `%s`), so nothing new was committed.", branch, sha)
+	}
+	// Everything the branch changes, listed after this run's commit.
+	branchFiles, err := git(wt, "diff", "--name-status", base, "HEAD")
+	if err != nil {
+		return err
 	}
 	// The merge stage uses this line as the squash commit's subject.
 	committed = "Commit message: " + msg + "\n\n" + committed
