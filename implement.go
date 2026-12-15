@@ -273,11 +273,16 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	if err != nil {
 		return err
 	}
+	// Only worth showing when earlier runs left work on the branch too;
+	// otherwise it repeats "Changed in this run".
+	if branchFiles != files {
+		committed += fmt.Sprintf("\n\nBranch compared to `%s`:\n\n```text\n%s\n```", base, branchFiles)
+	}
 	// The merge stage uses this line as the squash commit's subject.
 	committed = "Commit message: " + msg + "\n\n" + committed
 
-	body := fmt.Sprintf("%s\n\n%s\n\nBranch compared to `%s`:\n\n```text\n%s\n```\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`",
-		strings.TrimSpace(res.Summary), committed, base, branchFiles, wt, testCmd, ev.TotalCostUSD, logPath)
+	body := fmt.Sprintf("%s\n\n%s\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`",
+		strings.TrimSpace(res.Summary), committed, wt, testCmd, ev.TotalCostUSD, logPath)
 	if err := appendSection(item, "Implemented", body); err != nil {
 		return err
 	}
