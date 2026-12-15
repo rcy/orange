@@ -283,6 +283,14 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 
 	body := fmt.Sprintf("%s\n\n%s\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`",
 		strings.TrimSpace(res.Summary), committed, wt, testCmd, ev.TotalCostUSD, logPath)
+
+	// The branch's whole diff goes last, so the details above stay near the top.
+	diff, err := git(wt, "diff", base, "HEAD")
+	if err != nil {
+		return err
+	}
+	body += "\n\nDiff against `" + base + "`:\n\n" + fenced("diff", capLines(diff, maxDiffLines,
+		fmt.Sprintf("(cut at %d lines; run `git diff %s HEAD` in the worktree for the rest)", maxDiffLines, base)))
 	if err := appendSection(item, "Implemented", body); err != nil {
 		return err
 	}
@@ -435,6 +443,34 @@ var nonSlug = regexp.MustCompile(`[^a-z0-9._-]+`)
 func slugFor(name string) string {
 	s := nonSlug.ReplaceAllString(strings.ToLower(strings.TrimSuffix(name, ".md")), "-")
 	return strings.Trim(s, "-.")
+}
+
+// maxDiffLines caps the diff in an item's Implemented note.
+const maxDiffLines = 1000
+
+// capLines keeps the first n lines of s, ending with note if any were cut.
+func capLines(s string, n int, note string) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) <= n {
+		return s
+	}
+	return strings.Join(lines[:n], "\n") + "\n" + note
+}
+
+// fenced puts s in a markdown code block whose fence is longer than any run
+// of backticks in s, so a diff of markdown can't close it early.
+func fenced(lang, s string) string {
+	longest, run := 0, 0
+	for _, c := range s {
+		if c == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	return fence + lang + "\n" + s + "\n" + fence
 }
 
 func tail(s string, n int) string {

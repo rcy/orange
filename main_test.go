@@ -223,3 +223,18 @@ func TestLatestPlanKindAndRequest(t *testing.T) {
 		t.Fatal("one step: want error")
 	}
 }
+
+func TestFencedAndCapLines(t *testing.T) {
+	if got := fenced("diff", "+a"); got != "```diff\n+a\n```" {
+		t.Errorf("fenced plain = %q", got)
+	}
+	if got := fenced("diff", "+```go"); got != "````diff\n+```go\n````" {
+		t.Errorf("fenced with backticks = %q", got)
+	}
+	if got := capLines("a\nb\nc", 2, "cut"); got != "a\nb\ncut" {
+		t.Errorf("capLines = %q", got)
+	}
+	if got := capLines("a\nb", 2, "cut"); got != "a\nb" {
+		t.Errorf("capLines short = %q", got)
+	}
+}
