@@ -1,0 +1,118 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func writeItem(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "item.md")
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestFrontmatter(t *testing.T) {
+	cases := []struct {
+		name, body string
+		want       map[string]string
+	}{
+		{"keys", "---\nrepo: /src/app  \ntest: go test ./...\n---\nbody\n",
+			map[string]string{"repo": "/src/app", "test": "go test ./..."}},
+		{"colon in value", "---\ntest: sh -c 'a: b'\n---\n", map[string]string{"test": "sh -c 'a: b'"}},
+		{"no frontmatter", "repo: /a\nbody\n", map[string]string{}},
+		{"after frontmatter", "---\ntitle: x\n---\nrepo: /a\n", map[string]string{"title": "x"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := frontmatter(writeItem(t, c.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != len(c.want) {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+			for k, v := range c.want {
+				if got[k] != v {
+					t.Fatalf("got %v, want %v", got, c.want)
+				}
+			}
+		})
+	}
+}
+
+func TestRepoFor(t *testing.T) {
+	repo := t.TempDir()
+	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
+		t.Skip("git not available")
+	}
+	if got, err := repoFor(writeItem(t, "---\nrepo: "+repo+"\n---\n")); err != nil || got != repo {
+		t.Fatalf("repoFor = %q, %v; want %q", got, err, repo)
+	}
+	if _, err := repoFor(writeItem(t, "no frontmatter\n")); err == nil {
+		t.Fatal("missing repo: want error")
+	}
+	if _, err := repoFor(writeItem(t, "---\nrepo: "+t.TempDir()+"\n---\n")); err == nil {
+		t.Fatal("non-git dir: want error")
+	}
+}
+
+func TestCheckInit(t *testing.T) {
+	implement := append(implementTools, structuredOutputTool)
+	cases := []struct {
+		json    string
+		allowed []string
+		ok      bool
+	}{
+		{`{"tools":["Read","Grep","Glob"],"mcp_servers":[]}`, plannerTools, true},
+		{`{"tools":["Read"]}`, plannerTools, true},
+		{`{"tools":["Read","Bash"],"mcp_servers":[]}`, plannerTools, false},
+		{`{"tools":["Read"],"mcp_servers":[{"name":"fastmail"}]}`, plannerTools, false},
+		{`{"tools":["mcp__fastmail__read_email"]}`, plannerTools, false},
+		{`{"tools":["Bash","Edit","StructuredOutput","Write"]}`, implement, true},
+		{`{"tools":["Bash","Agent"]}`, implement, false},
+		{`{"tools":["WebFetch"]}`, implement, false},
+	}
+	for _, c := range cases {
+		var ev event
+		if err := json.Unmarshal([]byte(c.json), &ev); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkInit(ev, c.allowed); (err == nil) != c.ok {
+			t.Errorf("checkInit(%s) = %v, want ok=%v", c.json, err, c.ok)
+		}
+	}
+}
+
+func TestSlugFor(t *testing.T) {
+	for in, want := range map[string]string{
+		"dark-mode.md":      "dark-mode",
+		"Add Dark Mode!.md": "add-dark-mode",
+		"..weird//name..md": "weird-name",
+		"v1.2_fix.md":       "v1.2_fix",
+	} {
+		if got := slugFor(in); got != want {
+			t.Errorf("slugFor(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEnsureLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "info", "exclude")
+	for i := 0; i < 2; i++ { // creates the file, then is a no-op
+		if err := ensureLine(p, "/.worktrees/"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(p, []byte("*.pyc"), 0o644) // no trailing newline
+	ensureLine(p, "/.worktrees/")
+	ensureLine(p, "/.worktrees/")
+	if got, _ := os.ReadFile(p); string(got) != "*.pyc\n/.worktrees/\n" {
+		t.Fatalf("got %q", got)
+	}
+}
