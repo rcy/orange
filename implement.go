@@ -66,7 +66,7 @@ type implementResult struct {
 }
 
 // implementItem implements one claimed item in its own worktree. On success
-// it commits on the item's branch and moves the item to 7-REVIEW-CODE. If the
+// it commits on the item's branch and moves the item to 7-BUILD-REVIEW. If the
 // agent reports it is blocked, or anything fails, it appends a "Blocked"
 // section and moves the item to 6-BUILD-BLOCKED, returning an error.
 func (q queue) implementItem(name, prompt, budget string) (err error) {

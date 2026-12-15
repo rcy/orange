@@ -9,14 +9,14 @@
 //	0-draft/          you write here; tick never looks at it
 //	1-plan/           you move a file here to have it planned
 //	2--planning/      tick: Claude is planning it in the item's worktree
-//	3-REVIEW-PLAN/    your turn: review the appended plan
+//	3-PLAN-REVIEW/    your turn: review the appended plan
 //
 // Build stage:
 //
 //	4-build/          you move a reviewed plan here to have it built
 //	5--building/      tick: Claude is implementing it in the worktree
 //	6-BUILD-BLOCKED/  your turn: questions, a failed run, or a merge conflict
-//	7-REVIEW-CODE/    your turn: implemented and committed on the item's branch
+//	7-BUILD-REVIEW/   your turn: implemented and committed on the item's branch
 //
 // Merge stage (no agent):
 //
@@ -68,11 +68,11 @@ func newQueue(dir string) queue {
 		draft:          filepath.Join(dir, "0-draft"),
 		ready:          filepath.Join(dir, "1-plan"),
 		planning:       filepath.Join(dir, "2--planning"),
-		planned:        filepath.Join(dir, "3-REVIEW-PLAN"),
+		planned:        filepath.Join(dir, "3-PLAN-REVIEW"),
 		approved:       filepath.Join(dir, "4-build"),
 		hacking:        filepath.Join(dir, "5--building"),
 		blocked:        filepath.Join(dir, "6-BUILD-BLOCKED"),
-		review:         filepath.Join(dir, "7-REVIEW-CODE"),
+		review:         filepath.Join(dir, "7-BUILD-REVIEW"),
 		accepted:       filepath.Join(dir, "8-merge"),
 		mergeBlocked:   filepath.Join(dir, "9-MERGE-BLOCKED"),
 		done:           filepath.Join(dir, "A--done"),

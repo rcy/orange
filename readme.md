@@ -22,8 +22,8 @@ Folder names say who acts next:
 - **Single-dash lowercase** folders are the only places I move work into: `1-plan/`, `4-build/` and `8-merge/`. Each name says what dropping a file there asks for. (`0-draft/` is my scratch space, and tick never looks at it.)
 
 ```
-0-draft  1-plan  2--planning  3-REVIEW-PLAN  4--split  4-build  5--building
-6-BUILD-BLOCKED  7-REVIEW-CODE  8-merge  9-MERGE-BLOCKED  A--done
+0-draft  1-plan  2--planning  3-PLAN-REVIEW  4--split  4-build  5--building
+6-BUILD-BLOCKED  7-BUILD-REVIEW  8-merge  9-MERGE-BLOCKED  A--done
 ```
 
 | Folder | Owner | Meaning |
@@ -31,11 +31,11 @@ Folder names say who acts next:
 | `0-draft/` | me | Scratch space. tick never looks here. |
 | `1-plan/` | me → tick | "Plan this." I move a finished draft here. |
 | `2--planning/` | tick | Claimed. The item's worktree is created, and the agent is planning in it right now. |
-| `3-REVIEW-PLAN/` | me | Plan appended, waiting for my review. |
+| `3-PLAN-REVIEW/` | me | Plan appended, waiting for my review. |
 | `4-build/` | me → tick | "Build this." I move a reviewed plan here. |
 | `5--building/` | tick | Claimed. The agent is implementing it in a worktree. |
 | `6-BUILD-BLOCKED/` | me | The agent has questions, or the run or tests failed (a `## Blocked` note says why), or merging `main` in conflicted (a `## Merge conflict` note). |
-| `7-REVIEW-CODE/` | me | Implemented, tests passed, committed on the item's branch. |
+| `7-BUILD-REVIEW/` | me | Implemented, tests passed, committed on the item's branch. |
 | `8-merge/` | me → tick | "Merge this." I accepted the work; tick squashes it into `main` as one commit. |
 | `9-MERGE-BLOCKED/` | me | The merge couldn't go ahead safely (a `## Blocked` note says why), or merging `main` into the branch conflicted (a `## Merge conflict` note). |
 | `A--done/` | tick | Squashed into `main`, worktree removed, branch deleted. The file is the record. |
@@ -67,7 +67,7 @@ Project conventions stay in the repo's `CLAUDE.md`. If an approved plan is worth
 
 ### Responsibilities: tick owns *where* things are, the agent owns *what's in them*
 
-- **Me:** write requests and move them into the queues (`0-draft → 1-plan`, `3-REVIEW-PLAN → 4-build`, `7-REVIEW-CODE → 8-merge`). I review plans, answer blocked items, and review branches.
+- **Me:** write requests and move them into the queues (`0-draft → 1-plan`, `3-PLAN-REVIEW → 4-build`, `7-BUILD-REVIEW → 8-merge`). I review plans, answer blocked items, and review branches.
 - **tick (plain Go, no LLM):** finds work, makes every state change, runs the agent, saves its output.
 - **Agent (`claude -p`):** turns a request plus a codebase into a plan, or a plan into code changes. It doesn't know folders or a pipeline exist. It never moves files, and it never runs git.
 
@@ -77,9 +77,9 @@ The planner runs in the item's worktree, never in my checkout. tick creates the 
 
 ### Execution model
 
-- At the end of every run, tick lists the items waiting on me (in `3-REVIEW-PLAN/`, `6-BUILD-BLOCKED/`, `7-REVIEW-CODE/` and `9-MERGE-BLOCKED/`), one per line as `/full/path:LINE: folder: what to do`. That's the compiler-error format, so in an Emacs compilation buffer (`M-x compile RET ./tick`) each line is highlighted and clickable. LINE is the item's last `## ` heading, so a click lands on the newest plan, `Blocked` note or `Implemented` note.
+- At the end of every run, tick lists the items waiting on me (in `3-PLAN-REVIEW/`, `6-BUILD-BLOCKED/`, `7-BUILD-REVIEW/` and `9-MERGE-BLOCKED/`), one per line as `/full/path:LINE: folder: what to do`. That's the compiler-error format, so in an Emacs compilation buffer (`M-x compile RET ./tick`) each line is highlighted and clickable. LINE is the item's last `## ` heading, so a click lands on the newest plan, `Blocked` note or `Implemented` note.
 - tick is a one-shot run: it processes everything in `1-plan/`, `4-build/` and `8-merge/` one item at a time, then exits. I run it by hand for now. A polling loop or file watcher (`watchexec`, `fswatch`, `inotifywait`) can come later.
-- For each planning item: `mv 1-plan → 2--planning`, run `claude -p` and **block** until it exits, append the plan, `mv 2--planning → 3-REVIEW-PLAN`. The process exiting is the "done" signal. The other stages work the same way: claim by moving, run, move to the next folder.
+- For each planning item: `mv 1-plan → 2--planning`, run `claude -p` and **block** until it exits, append the plan, `mv 2--planning → 3-PLAN-REVIEW`. The process exiting is the "done" signal. The other stages work the same way: claim by moving, run, move to the next folder.
 - Parallelism (one background worker per item, with a cap) is deferred.
 
 ### Implement stage
@@ -93,7 +93,7 @@ The planner runs in the item's worktree, never in my checkout. tick creates the 
 - **Worktrees are kept clean between runs.** When a run ends blocked or failed and left changes, tick commits them on the branch as `wip: <item>`. Leftover uncommitted changes at the start of a run (e.g. hand edits) are committed the same way before the merge. Nothing is lost, and the next merge isn't blocked.
 - It ends with a structured verdict (`--json-schema`): `status: done|blocked`, a summary, questions, and a commit message.
 - **blocked** → tick appends `## Blocked` with the agent's questions, commits any partial work as `wip: <item>`, and moves the item to `6-BUILD-BLOCKED/`.
-- **done** → tick stages the changes, **re-runs the tests itself as a hard gate**, commits on the branch (if the run made no new changes but the work is already on the branch, e.g. as a WIP commit from an earlier run, it accepts that and makes no new commit; it only fails if the branch has nothing compared to `main`), appends `## Implemented` (commit, files, cost), and moves the item to `7-REVIEW-CODE/`.
+- **done** → tick stages the changes, **re-runs the tests itself as a hard gate**, commits on the branch (if the run made no new changes but the work is already on the branch, e.g. as a WIP commit from an earlier run, it accepts that and makes no new commit; it only fails if the branch has nothing compared to `main`), appends `## Implemented` (commit, files, cost), and moves the item to `7-BUILD-REVIEW/`.
 - **Any failure** (tests fail, budget or turns exhausted, no changes, an environment check or tripwire trips) → `6-BUILD-BLOCKED/` with the reason. Nothing retries automatically.
 - To resume, add `## Answers` (or `## Feedback` from review) to the item and move it back to `4-build/`. tick reuses the worktree and branch, and a successful run adds another commit.
 - Tripwires: the main checkout's `git status` must not change, and the worktree's `HEAD` must not move during the run (the agent must not commit).
@@ -158,7 +158,7 @@ Large jobs, like a refactor that should land in stages, should be broken into su
 
 **Flow:**
 
-1. **Planning decides.** The planner gets a structured verdict (`--json-schema`, as the implementer has): either `plan` or `split`. For a split, tick appends the steps under `## Split (timestamp)` instead of `## Plan (timestamp)`. tick picks the heading, so it always knows which is which. Each step is a `### Step N: <title>` subsection with the step's request below it. The parent goes to `3-REVIEW-PLAN/` as usual.
+1. **Planning decides.** The planner gets a structured verdict (`--json-schema`, as the implementer has): either `plan` or `split`. For a split, tick appends the steps under `## Split (timestamp)` instead of `## Plan (timestamp)`. tick picks the heading, so it always knows which is which. Each step is a `### Step N: <title>` subsection with the step's request below it. The parent goes to `3-PLAN-REVIEW/` as usual.
 2. **I review the split.** This is where I'd say "merge steps 2 and 3" or "do X first", either as `## Feedback` (sent back to `1-plan/` for a revised split, or a plain plan instead) or by editing the steps directly.
 3. **Approval = moving it to `4-build/`.** In `4-build/`, the *latest* `## Plan` or `## Split` heading decides what happens. A plan is implemented as today. For a split, tick:
    - reads the `### Step` subsections **as they are in the file then**, so my edits count, and creates one child item per step in `1-plan/`. Each child has the parent's `repo:`, `test:` and `base:`, plus `parent: <parent>`, and from step 2 on, `after: <previous step>`. Its body is the step's request.
