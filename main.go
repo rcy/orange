@@ -1,4 +1,4 @@
-// tick — process every item waiting in 1-ready/ and 4-ready/, then exit.
+// tick — process every item waiting in 1-ready/, 4-ready/ and 8-commit/, then exit.
 //
 // Plan stage:
 //
@@ -13,6 +13,12 @@
 //	5-hacking/   tick moves it here while Claude implements it in a worktree
 //	6-blocked/   Claude has questions, or the run/tests failed; your turn
 //	7-review/    implemented and committed on the item's branch; your turn
+//
+// Merge stage (no agent):
+//
+//	8-commit/    you move a reviewed file here to accept the work
+//	9-blocked/   the merge couldn't go ahead safely; a note says why
+//	A-done/      merged into main; worktree removed, branch deleted
 //
 // Each item is a markdown file whose frontmatter names the target repo, and
 // for the implement stage the test command:
@@ -45,6 +51,8 @@ type queue struct {
 	draft, ready, planning, planned string
 	// implement stage
 	approved, hacking, blocked, review string
+	// merge stage
+	accepted, mergeBlocked, done string
 
 	logDir                         string
 	planPromptFile, implPromptFile string
@@ -60,6 +68,9 @@ func newQueue(dir string) queue {
 		hacking:        filepath.Join(dir, "5-hacking"),
 		blocked:        filepath.Join(dir, "6-blocked"),
 		review:         filepath.Join(dir, "7-review"),
+		accepted:       filepath.Join(dir, "8-commit"),
+		mergeBlocked:   filepath.Join(dir, "9-blocked"),
+		done:           filepath.Join(dir, "A-done"),
 		logDir:         filepath.Join(dir, "logs"),
 		planPromptFile: filepath.Join(dir, "prompts", "plan.md"),
 		implPromptFile: filepath.Join(dir, "prompts", "implement.md"),
@@ -138,6 +149,17 @@ func main() {
 		}
 	}
 
+	// Merge stage.
+	paths = mdFiles(q.accepted)
+	if len(paths) == 0 {
+		fmt.Println("tick: no items in", q.accepted)
+	}
+	for _, path := range paths {
+		if err := q.commitItem(filepath.Base(path)); err != nil {
+			failures++
+		}
+	}
+
 	if failures > 0 {
 		fatalf("%d item(s) failed or blocked", failures)
 	}
@@ -147,6 +169,7 @@ func (q queue) setup() error {
 	for _, d := range []string{
 		q.draft, q.ready, q.planning, q.planned,
 		q.approved, q.hacking, q.blocked, q.review,
+		q.accepted, q.mergeBlocked, q.done,
 		q.logDir, filepath.Dir(q.planPromptFile),
 	} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

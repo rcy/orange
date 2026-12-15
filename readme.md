@@ -2,13 +2,13 @@
 
 Codename: ORANGE
 
-Context for picking up this project in a new session. It summarizes the design decisions made so far. The current implementation is `tick`, a Go program in this directory (`main.go`, `plan.go`, `implement.go`, `agent.go`, `item.go`).
+Context for picking up this project in a new session. It summarizes the design decisions made so far. The current implementation is `tick`, a Go program in this directory (`main.go`, `plan.go`, `implement.go`, `commit.go`, `agent.go`, `item.go`).
 
 ## Goal
 
 Today I do all feature work in one long Claude Code chat: "I want to add X", then Claude creates a GitHub issue, writes a plan, I review it, Claude implements, tests, commits, pushes, and opens a PR linked to the issue, then I verify, merge and deploy.
 
-I want to turn that into an orchestrated pipeline with automated stages and human gates. I'm starting **locally, with folders on disk as the state machine**, and may move it to GitHub (labels as states, Actions as triggers) later. Right now the scope is **planning and implementing**, ending in a local commit on a branch.
+I want to turn that into an orchestrated pipeline with automated stages and human gates. I'm starting **locally, with folders on disk as the state machine**, and may move it to GitHub (labels as states, Actions as triggers) later. Right now the scope is **planning, implementing and merging**, all local: accepted work is merged into `main` on my machine, and nothing is pushed.
 
 ## Design decisions
 
@@ -26,6 +26,9 @@ One folder per state. Moving a file changes its state. `mv` is atomic on the sam
 | `5-hacking/` | tick | Claimed. The agent is implementing it in a worktree. |
 | `6-blocked/` | me | The agent has questions, or the run or tests failed. A `## Blocked` note says why. |
 | `7-review/` | me | Implemented, tests passed, committed on the item's branch. |
+| `8-commit/` | queue | I accepted the work. tick merges it into `main`. |
+| `9-blocked/` | me | The merge couldn't go ahead safely. A `## Blocked` note says why. |
+| `A-done/` | — | Merged, worktree removed, branch deleted. The file is the record. |
 
 The number prefixes keep the folders in pipeline order. Every agent stage is *queue → active → waiting for a human*.
 
@@ -37,6 +40,7 @@ It holds the request, then `## Plan (timestamp)`, then my `## Feedback`, then re
 ---
 repo: ~/code/myapp
 test: go test ./...
+base: main          # optional: the branch to merge into (default main)
 ---
 Add a dark mode toggle to the settings page...
 ```
@@ -53,7 +57,7 @@ Project conventions stay in the repo's `CLAUDE.md`. If an approved plan is worth
 
 ### Responsibilities: tick owns *where* things are, the agent owns *what's in them*
 
-- **Me:** write requests and move them into the queues (`0-draft → 1-ready`, `3-planned → 4-ready`). I review plans, answer blocked items, and review branches.
+- **Me:** write requests and move them into the queues (`0-draft → 1-ready`, `3-planned → 4-ready`, `7-review → 8-commit`). I review plans, answer blocked items, and review branches.
 - **tick (plain Go, no LLM):** finds work, makes every state change, runs the agent, saves its output.
 - **Agent (`claude -p`):** turns a request plus a codebase into a plan, or a plan into code changes. It doesn't know folders or a pipeline exist. It never moves files, and it never runs git.
 
@@ -77,6 +81,17 @@ The planner returns the plan as its final output, and tick appends it to the fil
 - Tripwires: the main checkout's `git status` must not change, and the worktree's `HEAD` must not move during the run (the agent must not commit).
 - Known wart: `git add -A` commits everything that isn't ignored, including artifacts from the agent's own test runs. Keep a proper `.gitignore`. The `## Implemented` note lists the committed files, so you'll see any strays.
 
+### Merge stage (no agent)
+
+- For each item in `8-commit/`, tick merges `orange/<item>` into `main` (or `base:`) with `git merge --no-ff` (message `Merge orange/<item>`), **in the repo's own checkout**. Then it removes the worktree (`git worktree remove`, never forced), deletes the branch (`git branch -d`, the safe form), appends `## Merged` with the merge commit, and moves the item to `A-done/`.
+- It refuses and moves the item to `9-blocked/`, changing nothing, when:
+  - the worktree has uncommitted changes (so nothing is lost)
+  - the main checkout isn't on the base branch, or has uncommitted changes to tracked files (untracked files are fine; git itself refuses a merge that would overwrite one)
+  - the branch doesn't exist
+- On a merge conflict, tick runs `git merge --abort` and the item goes to `9-blocked/` with git's output. `main` is left unchanged.
+- To retry, fix the cause and move the item back to `8-commit/`.
+- If the worktree or branch can't be removed after a successful merge, the item still goes to `A-done/`. The note and a warning say what's left over.
+
 ### Revisions
 
 To ask for changes, I add a `## Feedback` section to a planned item and move it back to `ready/`. The planner sees the earlier plan plus my feedback and writes a revised plan. Open questions from the planner go in the plan, under "Risks and open questions".
@@ -96,8 +111,7 @@ To ask for changes, I add a `## Feedback` section to a planned item and move it 
 ## Deliberately deferred
 
 - Crash handling beyond the minimum (an item stuck in `2-planning/` or `5-hacking/` after tick is killed, retry limits, a PID in the frontmatter). For now, a failed plan goes back to `1-ready/`, a failed implementation goes to `6-blocked/`, and tick exits non-zero.
-- Pushing the branch and opening a (draft) PR linked to the issue. tick stops at a local commit.
-- Cleaning up worktrees and branches after merge (`git worktree remove .worktrees/<item>` in the repo, `git branch -d orange/<item>`).
+- Pushing `main` (or a branch plus a PR linked to the issue). Everything stays local.
 - Bash for anything other than the test command (linters, formatters, builds).
 - An independent review agent before PRs reach me, with a cap on implement↔review rounds
 - Polling or watcher, and parallelism
@@ -107,7 +121,7 @@ To ask for changes, I add a `## Feedback` section to a planned item and move it 
 
 1. Run tick on a few real items and tune `prompts/plan.md` and `prompts/implement.md`.
 2. ~~Decide on flags; add init-event check and `git status` tripwire.~~ Done (see Safety findings). `--bare` remains optional.
-3. ~~Design the implement stage.~~ Done. Next: push and open a PR, and clean up worktrees.
+3. ~~Design the implement stage.~~ ~~Merge accepted work and clean up worktrees.~~ Done. Next: decide whether and when to push.
 
 ## Running tick
 
