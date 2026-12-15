@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,22 +18,70 @@ var plannerTools = []string{"Read", "Grep", "Glob"}
 const defaultPlanPrompt = `You are a planning agent. The work item below describes something to build
 in the repository you are running in.
 
-Explore the codebase as needed, then write an implementation plan in markdown:
+Explore the codebase as needed, then decide between a plan and a split.
+
+Plan (kind "plan"), for work that fits in one reviewable change. Write an
+implementation plan in markdown, starting at a "Summary" heading:
 - Summary: what will change and why
 - Approach: the steps, in order, naming the files and functions involved
 - Tests: what to add or change to verify it
 - Risks and open questions: anything you're unsure about or need decided
 
-If the item already contains an earlier plan followed by a "## Feedback"
-section, write a revised plan that addresses the feedback.
+Split (kind "split"), for work too big for one change, such as a refactor
+that should land in stages where each stage leaves the code working and
+tested. Give a short reason, then the steps in order, each with a title and
+a request: a self-contained description of what that step should achieve,
+written as a work item for someone who hasn't read this one. Each step is
+planned in detail only after the step before it is merged, so describe what
+each step achieves, not how. Every change to the code must belong to a step,
+including any final cleanup.
 
-Do not modify any files. Output only the plan, starting at the "Summary"
-heading. Do not repeat the work item.
+Prefer a plan. Split when one change would be too big to review well, or
+when the work item asks for the work to land in stages.
+
+A plan lands as exactly one commit (its work is squashed), so don't plan a
+series of commits or PRs. If the work needs stages, split instead.
+
+If the item already contains an earlier plan or split followed by a
+"## Feedback" section, write a revised plan or split that addresses the
+feedback.
+
+Do not modify any files. Do not repeat the work item.
 `
+
+// The planner's verdict. When splitting isn't allowed (at maxSplitDepth),
+// kind's enum is just "plan".
+const planSchemaTemplate = `{
+  "type": "object",
+  "properties": {
+    "kind": {"enum": %s},
+    "plan": {"type": "string", "description": "When kind is plan: the implementation plan in markdown, starting at the Summary heading"},
+    "reason": {"type": "string", "description": "When kind is split: why the work is split"},
+    "steps": {
+      "type": "array",
+      "description": "When kind is split: the steps, in order",
+      "items": {
+        "type": "object",
+        "properties": {"title": {"type": "string"}, "request": {"type": "string"}},
+        "required": ["title", "request"]
+      }
+    }
+  },
+  "required": ["kind"]
+}`
+
+type planResult struct {
+	Kind   string `json:"kind"`
+	Plan   string `json:"plan"`
+	Reason string `json:"reason"`
+	Steps  []step `json:"steps"`
+}
 
 // planItem plans one claimed item. On failure it moves the item back to the
 // queue, reports why, and returns the error.
-func (q queue) planItem(name, prompt string) (err error) {
+// maySplit says whether the planner may split the item (it's below
+// maxSplitDepth).
+func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 	item := filepath.Join(q.planning, name)
 	var logPath string
 	defer func() {
@@ -64,6 +113,12 @@ func (q queue) planItem(name, prompt string) (err error) {
 		tools = append(slices.Clone(plannerTools), "Bash")
 		allowed = append(slices.Clone(plannerTools), fmt.Sprintf("Bash(%s:*)", testCmd))
 		prompt += "\nYou can run the repository's test command, and no other shell command:\n\n    " + testCmd + "\n"
+	}
+
+	kinds := `["plan", "split"]`
+	if !maySplit {
+		kinds = `["plan"]`
+		prompt += "\nThis item is already a step of a larger job, at the limit for splitting, so write a plan (kind \"plan\"), not a split.\n"
 	}
 
 	// The item's worktree is created here, at planning, and lives until the
@@ -98,13 +153,15 @@ func (q queue) planItem(name, prompt string) (err error) {
 	}
 
 	result, runErr := agentRun{
-		dir:      wt,
-		stdin:    item,
-		prompt:   prompt,
-		logPath:  logPath,
-		tools:    tools,
-		allowed:  allowed,
-		maxTurns: "40",
+		dir:       wt,
+		stdin:     item,
+		prompt:    prompt,
+		logPath:   logPath,
+		tools:     tools,
+		initExtra: []string{structuredOutputTool},
+		allowed:   allowed,
+		maxTurns:  "40",
+		extra:     []string{"--json-schema", fmt.Sprintf(planSchemaTemplate, kinds)},
 	}.run()
 
 	// The tripwire runs whatever happened to the agent.
@@ -130,17 +187,36 @@ func (q queue) planItem(name, prompt string) (err error) {
 	if runErr != nil {
 		return runErr
 	}
-	if strings.TrimSpace(result.Result) == "" {
-		return errors.New("empty plan")
+	var res planResult
+	if err := json.Unmarshal(result.StructuredOutput, &res); err != nil {
+		return fmt.Errorf("could not read the planner's structured result: %w", err)
 	}
 
-	// Append the plan to the item, then hand it back.
-	if err := appendSection(item, "Plan", result.Result); err != nil {
-		return err
+	// Append the plan or split to the item, then hand it back.
+	switch res.Kind {
+	case "plan":
+		if strings.TrimSpace(res.Plan) == "" {
+			return errors.New("empty plan")
+		}
+		if err := appendSection(item, "Plan", res.Plan); err != nil {
+			return err
+		}
+	case "split":
+		if !maySplit {
+			return errors.New("the planner split an item that is at the split depth limit")
+		}
+		if len(res.Steps) < 2 {
+			return fmt.Errorf("a split needs at least 2 steps, got %d", len(res.Steps))
+		}
+		if err := appendSection(item, "Split", formatSplit(res.Reason, res.Steps)); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unknown kind %q from the planner", res.Kind)
 	}
 	if err := os.Rename(item, filepath.Join(q.planned, name)); err != nil {
 		return err
 	}
-	fmt.Printf("tick: planned  %s  (log: %s)\n", name, logPath)
+	fmt.Printf("tick: planned  %s  (%s; log: %s)\n", name, res.Kind, logPath)
 	return nil
 }

@@ -159,3 +159,67 @@ Orange-Item: ANN-1-remove-k
 		t.Fatalf("fallback: got %q", got)
 	}
 }
+
+func TestSplitRoundTrip(t *testing.T) {
+	steps := []step{
+		{"Extract the Store interface", "Introduce a Store interface.\n\nKeep behavior the same."},
+		{"Move callers to Store", "Switch every caller to the interface."},
+	}
+	item := writeItem(t, "---\nrepo: /x\n---\nBig refactor.\n\n## Split (2026-12-15 10:00)\n\n"+
+		formatSplit("Too big for one change.", steps)+"\n")
+	if k := latestPlanKind(item); k != "split" {
+		t.Fatalf("latestPlanKind = %q", k)
+	}
+	got, err := parseSteps(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != steps[0] || got[1] != steps[1] {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestParseStepsHandEdited(t *testing.T) {
+	// Reordered by hand, a heading without "Step N:", and a later section.
+	item := writeItem(t, `---
+repo: /x
+---
+Job.
+
+## Split (2026-12-15 10:00)
+
+Reason.
+
+### Step 2: Second, now first
+
+Do B.
+
+### Just a title
+
+Do A.
+
+## Feedback
+
+ok
+`)
+	got, err := parseSteps(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Title != "Second, now first" || got[1].Title != "Just a title" || got[1].Request != "Do A." {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestLatestPlanKindAndRequest(t *testing.T) {
+	item := writeItem(t, "---\nrepo: /x\n---\nThe request.\n\nMore.\n\n## Split (1)\n\nr\n\n## Feedback\n\nno\n\n## Plan (2)\n\nplan\n")
+	if k := latestPlanKind(item); k != "plan" {
+		t.Fatalf("latestPlanKind = %q, want plan (latest wins)", k)
+	}
+	if r := itemRequest(item); r != "The request.\n\nMore." {
+		t.Fatalf("itemRequest = %q", r)
+	}
+	if _, err := parseSteps(writeItem(t, "## Split (1)\n\nr\n\n### Only one\n\nx\n")); err == nil {
+		t.Fatal("one step: want error")
+	}
+}

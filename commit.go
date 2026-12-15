@@ -242,7 +242,11 @@ func squashMessage(itemPath, name, slug string) string {
 	if summary != "" {
 		msg += "\n" + wrap(summary, 72) + "\n"
 	}
-	return msg + "\nOrange-Item: " + strings.TrimSuffix(name, ".md") + "\n"
+	msg += "\nOrange-Item: " + strings.TrimSuffix(name, ".md") + "\n"
+	if fm, err := frontmatter(itemPath); err == nil && fm["parent"] != "" {
+		msg += "Orange-Parent: " + fm["parent"] + "\n"
+	}
+	return msg
 }
 
 // wrap word-wraps text to width columns.

@@ -14,6 +14,7 @@
 // Build stage:
 //
 //	4-build/          you move a reviewed plan here to have it built
+//	4--split/         tick: an approved split waits here until its steps land
 //	5--building/      tick: Claude is implementing it in the worktree
 //	6-BUILD-BLOCKED/  your turn: questions, a failed run, or a merge conflict
 //	7-BUILD-REVIEW/   your turn: implemented and committed on the item's branch
@@ -54,8 +55,8 @@ import (
 type queue struct {
 	// plan stage
 	draft, ready, planning, planned string
-	// implement stage
-	approved, hacking, blocked, review string
+	// implement stage (split is where a split parent waits on its children)
+	approved, split, hacking, blocked, review string
 	// merge stage
 	accepted, mergeBlocked, done string
 
@@ -70,6 +71,7 @@ func newQueue(dir string) queue {
 		planning:       filepath.Join(dir, "2--planning"),
 		planned:        filepath.Join(dir, "3-PLAN-REVIEW"),
 		approved:       filepath.Join(dir, "4-build"),
+		split:          filepath.Join(dir, "4--split"),
 		hacking:        filepath.Join(dir, "5--building"),
 		blocked:        filepath.Join(dir, "6-BUILD-BLOCKED"),
 		review:         filepath.Join(dir, "7-BUILD-REVIEW"),
@@ -124,11 +126,14 @@ func main() {
 	}
 	for _, path := range paths {
 		name := filepath.Base(path)
-
+		if dep := q.waitingOn(path); dep != "" {
+			fmt.Printf("tick: holding %s until %s is done\n", name, dep)
+			continue
+		}
 		if err := os.Rename(path, filepath.Join(q.planning, name)); err != nil { // claim it
 			continue
 		}
-		if err := q.planItem(name, string(planPrompt)); err != nil {
+		if err := q.planItem(name, string(planPrompt), q.splitDepth(filepath.Join(q.planning, name)) < maxSplitDepth); err != nil {
 			failures++
 		}
 	}
@@ -140,6 +145,17 @@ func main() {
 	}
 	for _, path := range paths {
 		name := filepath.Base(path)
+		if dep := q.waitingOn(path); dep != "" {
+			fmt.Printf("tick: holding %s until %s is done\n", name, dep)
+			continue
+		}
+		if latestPlanKind(path) == "split" {
+			// An approved split: create the children; the parent never builds.
+			if err := q.splitItem(name); err != nil {
+				failures++
+			}
+			continue
+		}
 		if err := os.Rename(path, filepath.Join(q.hacking, name)); err != nil { // claim it
 			continue
 		}
@@ -158,6 +174,9 @@ func main() {
 			failures++
 		}
 	}
+
+	// Split parents whose last child just landed are done too.
+	q.finishParents()
 
 	q.printWaiting()
 
@@ -181,6 +200,12 @@ func (q queue) printWaiting() {
 	for _, f := range folders {
 		for _, p := range mdFiles(f.dir) {
 			lines = append(lines, fmt.Sprintf("%s:%d: %s: %s", p, lastHeadingLine(p), filepath.Base(f.dir), f.why))
+		}
+	}
+	// A split parent is tick's, but a stuck child stalls the whole job.
+	for _, p := range mdFiles(q.split) {
+		if child, where := q.stuckChild(p); child != "" {
+			lines = append(lines, fmt.Sprintf("%s:%d: %s: step %s is stuck in %s", p, lastHeadingLine(p), filepath.Base(q.split), child, where))
 		}
 	}
 	if len(lines) == 0 {
@@ -209,7 +234,7 @@ func lastHeadingLine(path string) int {
 func (q queue) setup() error {
 	for _, d := range []string{
 		q.draft, q.ready, q.planning, q.planned,
-		q.approved, q.hacking, q.blocked, q.review,
+		q.approved, q.split, q.hacking, q.blocked, q.review,
 		q.accepted, q.mergeBlocked, q.done,
 		q.logDir, filepath.Dir(q.planPromptFile),
 	} {

@@ -32,7 +32,8 @@ Folder names say who acts next:
 | `1-plan/` | me → tick | "Plan this." I move a finished draft here. |
 | `2--planning/` | tick | Claimed. The item's worktree is created, and the agent is planning in it right now. |
 | `3-PLAN-REVIEW/` | me | Plan appended, waiting for my review. |
-| `4-build/` | me → tick | "Build this." I move a reviewed plan here. |
+| `4-build/` | me → tick | "Build this." I move a reviewed plan (or an approved split) here. |
+| `4--split/` | tick | An approved split. The parent waits here until all its steps have landed. |
 | `5--building/` | tick | Claimed. The agent is implementing it in a worktree. |
 | `6-BUILD-BLOCKED/` | me | The agent has questions, or the run or tests failed (a `## Blocked` note says why), or merging `main` in conflicted (a `## Merge conflict` note). |
 | `7-BUILD-REVIEW/` | me | Implemented, tests passed, committed on the item's branch. |
@@ -150,7 +151,7 @@ To ask for changes, I add a `## Feedback` section to a planned item and move it 
 - Polling or watcher, and parallelism
 - Moving to GitHub: labels as states, `claude-code-action` on `issues: labeled`. Only humans add the labels that start work, since the action refuses bot actors unless they're listed in `allowed_bots`
 
-### Splitting large jobs into steps (designed, not built)
+### Splitting large jobs into steps
 
 Large jobs, like a refactor that should land in stages, should be broken into sub-items. The planner is the place to decide that: it already reads the codebase and judges the approach, and "this is too big for one step" is a planning judgment. Squashing fits this well: each step lands on `main` as its own small, bisectable commit.
 
@@ -158,17 +159,17 @@ Large jobs, like a refactor that should land in stages, should be broken into su
 
 **Flow:**
 
-1. **Planning decides.** The planner gets a structured verdict (`--json-schema`, as the implementer has): either `plan` or `split`. For a split, tick appends the steps under `## Split (timestamp)` instead of `## Plan (timestamp)`. tick picks the heading, so it always knows which is which. Each step is a `### Step N: <title>` subsection with the step's request below it. The parent goes to `3-PLAN-REVIEW/` as usual.
+1. **Planning decides.** The planner gives a structured verdict (`--json-schema`): either `plan` or `split`. The prompt says to prefer a plan, to split when one change would be too big to review well or when the item asks for stages, and that a plan lands as exactly one commit, so it shouldn't plan a series of commits. (Tested: without that last rule, the real planner planned "6 commits" for a job that asked for stages. With it, it split the job into 5 self-contained steps.) For a split, tick appends the steps under `## Split (timestamp)` instead of `## Plan (timestamp)`. tick picks the heading, so it always knows which is which. Each step is a `### Step N: <title>` subsection with the step's request below it. The parent goes to `3-PLAN-REVIEW/` as usual.
 2. **I review the split.** This is where I'd say "merge steps 2 and 3" or "do X first", either as `## Feedback` (sent back to `1-plan/` for a revised split, or a plain plan instead) or by editing the steps directly.
 3. **Approval = moving it to `4-build/`.** In `4-build/`, the *latest* `## Plan` or `## Split` heading decides what happens. A plan is implemented as today. For a split, tick:
-   - reads the `### Step` subsections **as they are in the file then**, so my edits count, and creates one child item per step in `1-plan/`. Each child has the parent's `repo:`, `test:` and `base:`, plus `parent: <parent>`, and from step 2 on, `after: <previous step>`. Its body is the step's request.
+   - reads the `### Step` subsections **as they are in the file then**, so my edits count (order comes from the file, and the "Step N:" prefix is optional), and creates one child item per step in `1-plan/`, named `<parent>-<N>-<title>`. Below the step's request, each child gets a `## Context` section with the whole job's request and the list of steps, its own marked. Each child has the parent's `repo:`, `test:` and `base:`, plus `parent: <parent>`, and from step 2 on, `after: <previous step>`. Its body is the step's request.
    - removes the parent's worktree and branch. Planning created them, but they're unused; the branch has no commits, so the safe `git branch -d` works.
    - appends `## Split into` (the list of children) and moves the parent to **`4--split/`**. It can't stay in `4-build/`, or tick would pick it up again every run. The name sorts right next to `4-build/`, where the parent left the main line, and says why it's there; tick looks folders up by exact name, so sharing the `4` is fine. `4--split/` is tick-owned (like `2--planning/` and `5--building/`), so it isn't on the end-of-run "waiting for you" list.
 4. **Children run just in time.** A child is an ordinary item, but tick only picks it up from `1-plan/` once its `after:` dependency is in `A--done/`. So each step is planned after the previous one is merged, and its plan reads the real code instead of guessing what the earlier step will produce. tick lists children that are waiting with their dependency ("waiting on <step>"), so it's clear why they aren't moving.
 5. **The parent finishes** when all its children are in `A--done/`: tick appends a summary (each child and its commit on `main`) and moves the parent to `A--done/`. Its file is the record of the whole job.
 
 **Also:**
-- **Steps can be split again** (a child's planner may split it), with a depth limit. Every split is still a human gate.
+- **Steps can be split again** (a child's planner may split it), down to depth 2 (`maxSplitDepth`). At the limit, the planner's schema only allows `plan`, so it can't split further. Every split is still a human gate.
 - **Later:** independent steps (no `after:` chain between them) could run in parallel once tick supports parallelism.
 - **A stuck child keeps the parent waiting.** The parent stays in `4--split/` until every child is in `A--done/`. When one of its children is in `6-BUILD-BLOCKED/` or `9-MERGE-BLOCKED/`, the end-of-run "waiting for you" list also shows the parent, naming the stuck child, so a stalled job is visible from both ends.
 
@@ -177,7 +178,7 @@ Large jobs, like a refactor that should land in stages, should be broken into su
 1. Run tick on a few real items and tune `prompts/plan.md` and `prompts/implement.md`.
 2. ~~Decide on flags; add init-event check and `git status` tripwire.~~ Done (see Safety findings). `--bare` remains optional.
 3. ~~Design the implement stage.~~ ~~Merge accepted work and clean up worktrees.~~ Done. Next: decide whether and when to push.
-4. Build the job-splitting design above: a planner verdict (`plan` or `split`), child items with `parent:` and `after:`, and the parent's waiting state.
+4. ~~Build job splitting.~~ Done. Next: try it on a real large job.
 
 ## Running tick
 
