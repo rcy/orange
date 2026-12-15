@@ -72,8 +72,9 @@ type implementResult struct {
 func (q queue) implementItem(name, prompt, budget string) (err error) {
 	item := filepath.Join(q.hacking, name)
 	var (
-		logPath, wt, branch string
-		blockedBody         string // set when the agent itself reports blocked
+		logPath, wt, branch, slug string
+		blockedBody               string // set when the agent reports blocked, or on a merge conflict
+		blockedHeading            = "Blocked"
 	)
 	defer func() {
 		if err == nil {
@@ -84,12 +85,19 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 			body = fmt.Sprintf("tick could not finish this run: %v", err)
 		}
 		if wt != "" {
+			// Keep worktrees clean between runs, so the next run can merge
+			// the base branch in. Nothing is lost; it's all on the branch.
+			if sha, wipErr := wipCommit(wt, slug); wipErr != nil {
+				body += fmt.Sprintf("\n\nCould not commit the work in progress: %v", wipErr)
+			} else if sha != "" {
+				body += fmt.Sprintf("\n\nWork in progress was committed on the branch as `%s` (`wip: %s`).", sha, slug)
+			}
 			body += fmt.Sprintf("\n\nWorktree: `%s` (branch `%s`)", wt, branch)
 		}
 		if logPath != "" {
 			body += fmt.Sprintf("\nLog: `%s`", logPath)
 		}
-		if apErr := appendSection(item, "Blocked", body); apErr != nil {
+		if apErr := appendSection(item, blockedHeading, body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}
 		if mvErr := os.Rename(item, filepath.Join(q.blocked, name)); mvErr != nil {
@@ -111,7 +119,12 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 		return errors.New("no 'test:' in frontmatter (the command that runs the tests)")
 	}
 
-	slug := slugFor(name)
+	base := fm["base"]
+	if base == "" {
+		base = defaultBase
+	}
+
+	slug = slugFor(name)
 	branch = "orange/" + slug
 	path, err := worktreePath(repo, slug)
 	if err != nil {
@@ -121,6 +134,30 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 		return err
 	}
 	wt = path
+
+	// Leftover uncommitted work (from before tick made WIP commits, or edits
+	// made by hand in the worktree) would stop the base branch merging in.
+	if sha, err := wipCommit(wt, slug); err != nil {
+		return fmt.Errorf("committing leftover changes in the worktree: %w", err)
+	} else if sha != "" {
+		fmt.Printf("tick: committed leftover changes in %s as %s (wip: %s)\n", wt, sha, slug)
+	}
+
+	// Bring the branch up to date with the base before the agent starts. On
+	// a first run this is a fast-forward. A conflict means concurrent work
+	// collided: the merge is aborted and a human looks at it.
+	synced, conflict, err := syncWithBase(wt, base, branch, "4-ready/")
+	if err != nil {
+		return err
+	}
+	if conflict != "" {
+		blockedHeading = "Merge conflict"
+		blockedBody = conflict
+		return fmt.Errorf("merging %s into %s conflicts; the agent did not run", base, branch)
+	}
+	if synced != "" {
+		fmt.Printf("tick: %s\n", synced)
+	}
 
 	logPath = logPathFor(q.logDir, name, "implement")
 	fmt.Printf("tick: implementing %s in %s (branch %s)\n", name, wt, branch)
@@ -196,8 +233,18 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	if err != nil {
 		return err
 	}
-	if files == "" {
-		return errors.New("agent reported done, but there are no changes to commit")
+	// No new changes is fine if the work is already on the branch (a WIP
+	// commit from an earlier run). It's only wrong if the branch has nothing
+	// compared to the base.
+	newWork := files != ""
+	if !newWork {
+		if exec.Command("git", "-C", wt, "diff", "--quiet", base, "HEAD").Run() == nil {
+			return fmt.Errorf("agent reported done, but the branch has no changes compared to %s", base)
+		}
+	}
+	branchFiles, err := git(wt, "diff", "--name-status", base, "HEAD")
+	if err != nil {
+		return err
 	}
 
 	// Tests are a hard gate, run by tick, not trusted from the agent.
@@ -209,23 +256,35 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	if msg == "" {
 		msg = "orange: " + slug
 	}
-	if _, err := git(wt, "commit", "-q", "-m", msg); err != nil {
-		return err
+	var committed string
+	if newWork {
+		if _, err := git(wt, "commit", "-q", "-m", msg); err != nil {
+			return err
+		}
+		sha, err := git(wt, "rev-parse", "--short", "HEAD")
+		if err != nil {
+			return err
+		}
+		committed = fmt.Sprintf("Committed `%s` on branch `%s`.\n\nChanged in this run:\n\n```text\n%s\n```", sha, branch, files)
+	} else {
+		sha, err := git(wt, "rev-parse", "--short", "HEAD")
+		if err != nil {
+			return err
+		}
+		committed = fmt.Sprintf("No new changes in this run: the work was already on branch `%s` (at `%s`), so nothing new was committed.", branch, sha)
 	}
-	sha, err := git(wt, "rev-parse", "--short", "HEAD")
-	if err != nil {
-		return err
-	}
+	// The merge stage uses this line as the squash commit's subject.
+	committed = "Commit message: " + msg + "\n\n" + committed
 
-	body := fmt.Sprintf("%s\n\nCommitted `%s` on branch `%s`: %s\n\n```text\n%s\n```\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`",
-		strings.TrimSpace(res.Summary), sha, branch, msg, files, wt, testCmd, ev.TotalCostUSD, logPath)
+	body := fmt.Sprintf("%s\n\n%s\n\nBranch compared to `%s`:\n\n```text\n%s\n```\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`",
+		strings.TrimSpace(res.Summary), committed, base, branchFiles, wt, testCmd, ev.TotalCostUSD, logPath)
 	if err := appendSection(item, "Implemented", body); err != nil {
 		return err
 	}
 	if err := os.Rename(item, filepath.Join(q.review, name)); err != nil {
 		return err
 	}
-	fmt.Printf("tick: implemented %s  (branch %s, commit %s)\n", name, branch, sha)
+	fmt.Printf("tick: implemented %s  (branch %s)\n", name, branch)
 	return nil
 }
 
@@ -278,6 +337,64 @@ func ensureLine(path, line string) error {
 		err = cerr
 	}
 	return err
+}
+
+// wipCommit commits any uncommitted changes in the worktree as "wip: <slug>"
+// and returns the short sha, or "" if there was nothing to commit.
+func wipCommit(wt, slug string) (string, error) {
+	dirty, err := git(wt, "status", "--porcelain")
+	if err != nil || dirty == "" {
+		return "", err
+	}
+	if _, err := git(wt, "add", "-A"); err != nil {
+		return "", err
+	}
+	if _, err := git(wt, "commit", "-q", "-m", "wip: "+slug); err != nil {
+		return "", err
+	}
+	return git(wt, "rev-parse", "--short", "HEAD")
+}
+
+// syncWithBase merges the base branch into the worktree's branch if the
+// branch is behind it. It returns a description of what it merged (or ""
+// if already up to date). On a conflict it aborts the merge, leaving the
+// worktree as it was, and returns a markdown note for the human instead.
+func syncWithBase(wt, base, branch, retry string) (merged, conflict string, err error) {
+	if _, err := git(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); err != nil {
+		return "", "", fmt.Errorf("base branch %q does not exist (set `base:` in the frontmatter)", base)
+	}
+	if exec.Command("git", "-C", wt, "merge-base", "--is-ancestor", base, "HEAD").Run() == nil {
+		return "", "", nil // already contains everything on base
+	}
+	commits, err := git(wt, "log", "--oneline", "-n", "20", "HEAD.."+base)
+	if err != nil {
+		return "", "", err
+	}
+	n := len(strings.Split(commits, "\n"))
+
+	msg := fmt.Sprintf("Merge %s into %s", base, branch)
+	out, mergeErr := exec.Command("git", "-C", wt, "merge", "--no-edit", "-m", msg, base).CombinedOutput()
+	if mergeErr == nil {
+		return fmt.Sprintf("merged %d commit(s) from %s into %s", n, base, branch), "", nil
+	}
+
+	files, _ := git(wt, "diff", "--name-only", "--diff-filter=U")
+	if abortErr := exec.Command("git", "-C", wt, "merge", "--abort").Run(); abortErr != nil {
+		return "", "", fmt.Errorf("merging %s failed, and `git merge --abort` also failed (%v); check %s by hand:\n\n```text\n%s\n```", base, abortErr, wt, tail(string(out), 40))
+	}
+	if files == "" { // failed for a reason other than conflicts
+		return "", "", fmt.Errorf("merging %s into %s failed (aborted):\n\n```text\n%s\n```", base, branch, tail(string(out), 40))
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "`%s` has moved on since this branch was made, and merging it into `%s` conflicts in:\n\n", base, branch)
+	for _, f := range strings.Split(files, "\n") {
+		fmt.Fprintf(&b, "- `%s`\n", f)
+	}
+	fmt.Fprintf(&b, "\nCommits on `%s` not yet on the branch (newest first, up to 20):\n\n```text\n%s\n```\n\n", base, commits)
+	fmt.Fprintf(&b, "tick aborted the merge, so the worktree is as it was and the agent did not run. To resolve it:\n\n")
+	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\nThen move this file back to %s.", wt, base, retry)
+	return "", b.String(), nil
 }
 
 // ensureWorktree reuses the item's worktree if it exists (a resumed item),

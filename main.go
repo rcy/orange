@@ -44,6 +44,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 type queue struct {
@@ -160,9 +161,51 @@ func main() {
 		}
 	}
 
+	q.printWaiting()
+
 	if failures > 0 {
 		fatalf("%d item(s) failed or blocked", failures)
 	}
+}
+
+// printWaiting lists every item in a folder where it waits on a human, one
+// per line as "/full/path:LINE: folder: what to do". Emacs compilation-mode
+// (and most editors' error parsers) make these lines clickable. LINE is the
+// item's last "## " heading: the newest plan, Blocked or Implemented note.
+func (q queue) printWaiting() {
+	folders := []struct{ dir, why string }{
+		{q.planned, "review the plan"},
+		{q.blocked, "answer the questions"},
+		{q.review, "review the branch"},
+		{q.mergeBlocked, "fix the merge"},
+	}
+	var lines []string
+	for _, f := range folders {
+		for _, p := range mdFiles(f.dir) {
+			lines = append(lines, fmt.Sprintf("%s:%d: %s: %s", p, lastHeadingLine(p), filepath.Base(f.dir), f.why))
+		}
+	}
+	if len(lines) == 0 {
+		fmt.Println("tick: nothing waiting for you")
+		return
+	}
+	fmt.Printf("tick: %d item(s) waiting for you:\n%s\n", len(lines), strings.Join(lines, "\n"))
+}
+
+// lastHeadingLine returns the 1-based line number of the last "## " heading
+// in the file, or 1 if there is none.
+func lastHeadingLine(path string) int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 1
+	}
+	last := 1
+	for i, l := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(l, "## ") {
+			last = i + 1
+		}
+	}
+	return last
 }
 
 func (q queue) setup() error {

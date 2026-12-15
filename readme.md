@@ -24,11 +24,11 @@ One folder per state. Moving a file changes its state. `mv` is atomic on the sam
 | `3-planned/` | me | Plan appended, waiting for my review. |
 | `4-ready/` | queue | Plan approved, ready for the agent to implement. |
 | `5-hacking/` | tick | Claimed. The agent is implementing it in a worktree. |
-| `6-blocked/` | me | The agent has questions, or the run or tests failed. A `## Blocked` note says why. |
+| `6-blocked/` | me | The agent has questions, or the run or tests failed (a `## Blocked` note says why), or merging `main` in conflicted (a `## Merge conflict` note). |
 | `7-review/` | me | Implemented, tests passed, committed on the item's branch. |
-| `8-commit/` | queue | I accepted the work. tick merges it into `main`. |
-| `9-blocked/` | me | The merge couldn't go ahead safely. A `## Blocked` note says why. |
-| `A-done/` | — | Merged, worktree removed, branch deleted. The file is the record. |
+| `8-commit/` | queue | I accepted the work. tick squashes it into `main` as one commit. |
+| `9-blocked/` | me | The merge couldn't go ahead safely (a `## Blocked` note says why), or merging `main` into the branch conflicted (a `## Merge conflict` note). |
+| `A-done/` | — | Squashed into `main`, worktree removed, branch deleted. The file is the record. |
 
 The number prefixes keep the folders in pipeline order. Every agent stage is *queue → active → waiting for a human*.
 
@@ -67,6 +67,7 @@ The planner runs in the item's worktree, never in my checkout. tick creates the 
 
 ### Execution model
 
+- At the end of every run, tick lists the items waiting on me (in `3-planned/`, `6-blocked/`, `7-review/` and `9-blocked/`), one per line as `/full/path:LINE: folder: what to do`. That's the compiler-error format, so in an Emacs compilation buffer (`M-x compile RET ./tick`) each line is highlighted and clickable. LINE is the item's last `## ` heading, so a click lands on the newest plan, `Blocked` note or `Implemented` note.
 - tick is a one-shot run: it processes everything in `ready/` one item at a time, then exits. I run it by hand for now. A polling loop or file watcher (`watchexec`, `fswatch`, `inotifywait`) can come later.
 - For each item: `mv ready → planning`, run `claude -p` and **block** until it exits, append the plan, `mv planning → planned`. The process exiting is the "done" signal.
 - Parallelism (one background worker per item, with a cap) is deferred.
@@ -75,9 +76,14 @@ The planner runs in the item's worktree, never in my checkout. tick creates the 
 
 - For each item in `4-ready/`: claim it into `5-hacking/`, then reuse the item's **git worktree** from planning (or create it, for an item that skipped planning) inside the target repo at `<repo>/.worktrees/<item>` on branch `orange/<item>`, branched from the repo's `HEAD` at the time it's created (normally when planning starts). tick adds `/.worktrees/` to the repo's `.git/info/exclude` (local, never committed), so the worktrees don't show in `git status`. Your own checkout's files are never touched.
 - The agent gets `Read, Grep, Glob, Edit, Write` and `Bash`. The permission rules limit Bash to the item's `test:` command (`Bash(<test>:*)`) plus `rm`, `mv` and `mkdir` (`Bash(rm:*)`, `Bash(mv:*)`, `Bash(mkdir:*)`, for deleting, moving and renaming files and creating directories), and `dontAsk` denies everything else. Tested: all three work inside the worktree, and Claude Code's path checks deny them for absolute paths and `../` escapes outside it (in either direction for `mv`, and through a subdirectory like `newdir/../../..` for `mkdir`). `--restricted` confines file edits to the worktree. The run is capped by `--max-turns 150` and `--max-budget-usd` (`-budget`, default $5).
+- **Before the agent starts, tick brings the branch up to date with `main`** (or `base:`), by merging it into the worktree. The agent has no git, and gets none: git in the agent could touch other items' branches and worktrees (one shared `.git`) or push with my credentials.
+  - First run: the branch has no changes of its own yet, so this is a fast-forward and can't conflict.
+  - Resumed item: a real merge, recorded as a merge commit (`Merge main into orange/<item>`).
+  - **Conflict:** tick aborts the merge (the worktree is left exactly as it was), does **not** start the agent, and moves the item to `6-blocked/` with a `## Merge conflict` note: the conflicting files, the commits on `main` that caused it, and the commands to resolve it by hand in the worktree. Concurrent work colliding is unusual and worth human eyes. After resolving and committing, move the item back to `4-ready/`.
+- **Worktrees are kept clean between runs.** When a run ends blocked or failed and left changes, tick commits them on the branch as `wip: <item>`. Leftover uncommitted changes at the start of a run (e.g. hand edits) are committed the same way before the merge. Nothing is lost, and the next merge isn't blocked.
 - It ends with a structured verdict (`--json-schema`): `status: done|blocked`, a summary, questions, and a commit message.
-- **blocked** → tick appends `## Blocked` with the agent's questions and moves the item to `6-blocked/`. The worktree keeps any partial work.
-- **done** → tick stages the changes, **re-runs the tests itself as a hard gate**, commits on the branch, appends `## Implemented` (commit, files, cost), and moves the item to `7-review/`.
+- **blocked** → tick appends `## Blocked` with the agent's questions, commits any partial work as `wip: <item>`, and moves the item to `6-blocked/`.
+- **done** → tick stages the changes, **re-runs the tests itself as a hard gate**, commits on the branch (if the run made no new changes but the work is already on the branch, e.g. as a WIP commit from an earlier run, it accepts that and makes no new commit; it only fails if the branch has nothing compared to `main`), appends `## Implemented` (commit, files, cost), and moves the item to `7-review/`.
 - **Any failure** (tests fail, budget or turns exhausted, no changes, an environment check or tripwire trips) → `6-blocked/` with the reason. Nothing retries automatically.
 - To resume, add `## Answers` (or `## Feedback` from review) to the item and move it back to `4-ready/`. tick reuses the worktree and branch, and a successful run adds another commit.
 - Tripwires: the main checkout's `git status` must not change, and the worktree's `HEAD` must not move during the run (the agent must not commit).
@@ -85,14 +91,27 @@ The planner runs in the item's worktree, never in my checkout. tick creates the 
 
 ### Merge stage (no agent)
 
-- For each item in `8-commit/`, tick merges `orange/<item>` into `main` (or `base:`) with `git merge --no-ff` (message `Merge orange/<item>`), **in the repo's own checkout**. Then it removes the worktree (`git worktree remove`, never forced), deletes the branch (`git branch -d`, the safe form), appends `## Merged` with the merge commit, and moves the item to `A-done/`.
-- It refuses and moves the item to `9-blocked/`, changing nothing, when:
-  - the worktree has uncommitted changes (so nothing is lost)
-  - the main checkout isn't on the base branch, or has uncommitted changes to tracked files (untracked files are fine; git itself refuses a merge that would overwrite one)
-  - the branch doesn't exist
-- On a merge conflict, tick runs `git merge --abort` and the item goes to `9-blocked/` with git's output. `main` is left unchanged.
-- To retry, fix the cause and move the item back to `8-commit/`.
-- If the worktree or branch can't be removed after a successful merge, the item still goes to `A-done/`. The note and a warning say what's left over.
+Every item lands on `main` as **one squashed commit with a clean message**. The branch's WIP commits, sync merges and review rounds never reach `main`. For each item in `8-commit/`:
+
+1. **Sync:** merge `main` (or `base:`) into the branch, in the worktree. This is the same step the implement stage runs. A conflict sends the item to `9-blocked/` with a `## Merge conflict` note, and nothing else happens. If `main` had moved, the combined code is untested, so tick runs `test:` first, and a failure goes to `9-blocked/`.
+2. **Squash:** in my checkout, `git merge --squash orange/<item>`. The branch now contains `main`, so this can't conflict, and the result is exactly the branch's tree.
+3. **Commit:** the subject is the `Commit message:` line from the latest `## Implemented` note (the implementer's suggestion), the body is that note's summary wrapped at 72, and an `Orange-Item: <item>` trailer is added. If there's no note, the subject falls back to `orange: <item>`.
+4. **Clean up:** remove the worktree (`git worktree remove`, never forced). After a squash, git considers the branch unmerged, so tick first verifies that `main`'s tree matches the branch exactly, and only then deletes it with `git branch -D`. If they don't match, the branch is kept and the note says so.
+
+It refuses and moves the item to `9-blocked/`, changing nothing on `main`, when:
+- the worktree has uncommitted changes (so nothing is lost)
+- my checkout isn't on the base branch, or has uncommitted changes to tracked files (untracked files are fine; git itself refuses if one would be overwritten)
+- the branch doesn't exist, or it's behind `main` and has no worktree to sync in
+- the sync conflicts, or the tests fail after the sync
+
+To retry, fix the cause and move the item back to `8-commit/`. If the worktree or branch can't be removed after the commit lands, the item still goes to `A-done/`, and the note and a warning say what's left over.
+
+**Why squash, even with review loops.** A branch's commits are artifacts of tick's process, not units of work anyone chose:
+- `wip:` commits are cut wherever a run happened to stop, and may not even build.
+- Sync merges record syncing, not work.
+- Per-run commits are "one agent session", not "one logical change".
+
+The real history of a review loop (the feedback, the blocked questions and answers, what each round changed) lives in the item file, which is kept in `A-done/`. The `Orange-Item:` trailer links the commit to it. One item, one commit keeps every change reviewable and revertable on its own. If an item needs several commits, it should be several items (see "Splitting large jobs" below). Possible later: a per-item `merge: keep` option for a plain `--no-ff` merge, or a short review log in the squash commit's body if the review history should live in the repo. Neither is built until a real case needs it.
 
 ### Revisions
 
@@ -114,16 +133,30 @@ To ask for changes, I add a `## Feedback` section to a planned item and move it 
 
 - Crash handling beyond the minimum (an item stuck in `2-planning/` or `5-hacking/` after tick is killed, retry limits, a PID in the frontmatter). For now, a failed plan goes back to `1-ready/`, a failed implementation goes to `6-blocked/`, and tick exits non-zero.
 - Pushing `main` (or a branch plus a PR linked to the issue). Everything stays local.
-- Bash for anything other than the test command (linters, formatters, builds).
+- Bash beyond the test command, `rm`, `mv` and `mkdir` (linters, formatters, builds, `go mod tidy`). If needed: a per-item `tools:` frontmatter option adding extra `Bash(...)` prefixes, with `git` always refused. git in the agent could reach other items' branches and worktrees (one shared `.git`) or push with my credentials; tick does all git work.
+- A `setup:` frontmatter command (e.g. `npm ci`) that tick runs once after creating a worktree. Fresh worktrees have no `node_modules`, virtualenv or build cache, so `test:` can fail in projects that need an install step.
+- A discard folder (e.g. `Z-dropped/`) for items that won't be implemented: tick removes the worktree but keeps the branch, since deleting unmerged work loses it.
 - An independent review agent before PRs reach me, with a cap on implement↔review rounds
 - Polling or watcher, and parallelism
 - Moving to GitHub: labels as states, `claude-code-action` on `issues: labeled`. Only humans add the labels that start work, since the action refuses bot actors unless they're listed in `allowed_bots`
+
+### Splitting large jobs into steps (designed, not built)
+
+Large jobs, like a refactor that should land in stages, should be broken into sub-items. The planner is the place to decide that: it already reads the codebase and judges the approach, and "this is too big for one step" is a planning judgment. Squashing fits this well: each step lands on `main` as its own small, bisectable commit.
+
+- **Split as a planner outcome.** The planner gets a structured verdict (`--json-schema`, as the implementer has): either `plan` or `split`. A split is a list of steps, each with a title and a request. tick writes them out as item files. The agent still never touches files.
+- **The split is a human gate.** The parent lands in `3-planned/` with the proposed steps, and I approve it the same way as a plan. Only then does tick create the child items. This is where I'd say "merge steps 2 and 3" or "do X first".
+- **Plan each step just in time.** A child starts in `1-ready/` with only its request, and gets planned only after the step before it is merged, so its plan reads the real code rather than guessing what the earlier step will produce. Children carry an `after:` key (the item they depend on), and tick only picks up an item once that dependency is in `A-done/`.
+- **Parent tracking.** Children carry a `parent:` key. The parent waits in a "waiting on children" state, which needs a folder, and finishes when its last child lands. Its file becomes the record of the whole job.
+- **Steps can be split again** (a child's planner may split it), with a depth limit. Every split is still a human gate.
+- **Later:** independent steps (no `after:` chain between them) could run in parallel once tick supports parallelism.
 
 ## Next steps
 
 1. Run tick on a few real items and tune `prompts/plan.md` and `prompts/implement.md`.
 2. ~~Decide on flags; add init-event check and `git status` tripwire.~~ Done (see Safety findings). `--bare` remains optional.
 3. ~~Design the implement stage.~~ ~~Merge accepted work and clean up worktrees.~~ Done. Next: decide whether and when to push.
+4. Build the job-splitting design above: a planner verdict (`plan` or `split`), child items with `parent:` and `after:`, and the parent's waiting state.
 
 ## Running tick
 

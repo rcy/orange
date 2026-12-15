@@ -116,3 +116,46 @@ func TestEnsureLine(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestSquashMessage(t *testing.T) {
+	item := writeItem(t, `---
+repo: /x
+---
+Request.
+
+## Implemented (2026-12-15 00:10)
+
+First run summary.
+
+Commit message: old subject
+
+## Feedback
+
+more please
+
+## Implemented (2026-12-15 01:00)
+
+Removed the kinfonet handler and its colly dependency, and dropped the
+readme row for !k. All tests pass.
+
+Commit message: kinfonet: remove !k krishnamurti quote handler
+
+Committed `+"`abc123`"+` on branch.
+`)
+	got := squashMessage(item, "ANN-1-remove-k.md", "ann-1-remove-k")
+	want := `kinfonet: remove !k krishnamurti quote handler
+
+Removed the kinfonet handler and its colly dependency, and dropped the
+readme row for !k. All tests pass.
+
+Orange-Item: ANN-1-remove-k
+`
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+
+	none := writeItem(t, "---\nrepo: /x\n---\nno notes\n")
+	if got := squashMessage(none, "x.md", "x"); got != "orange: x\n\nOrange-Item: x\n" {
+		t.Fatalf("fallback: got %q", got)
+	}
+}
