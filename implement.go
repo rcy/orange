@@ -14,8 +14,8 @@ import (
 )
 
 // Built-in tools the implementer may have. Bash is limited by permission
-// rules to the item's test command, rm and mv; everything else is denied
-// by dontAsk.
+// rules to the item's test command, rm, mv and mkdir; everything else is
+// denied by dontAsk.
 var implementTools = []string{"Read", "Grep", "Glob", "Edit", "Write", "Bash"}
 
 // --json-schema adds this tool; the init check must allow it.
@@ -33,10 +33,10 @@ current state rather than starting over.
 
 - Make the code changes, and add or update tests, as the plan describes.
 - Run the test command (given at the end) to check your work, and fix failures.
-- The only shell commands you can run are the test command, and rm and mv
-  to delete, move or rename files inside this worktree. Don't use git: your
-  changes (deletions and renames included) are committed for you when you
-  report "done".
+- The only shell commands you can run are the test command, and rm, mv and
+  mkdir to delete, move or rename files and create directories inside this
+  worktree. Don't use git: your changes (deletions and renames included) are
+  committed for you when you report "done".
 - Stay within the plan. If you reach a decision the plan doesn't cover, a
   question only a human can answer, or something that stops you (the plan
   doesn't match the code, a missing dependency, a failure you can't fix),
@@ -136,10 +136,10 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 		return err
 	}
 
-	// rm and mv are for deleting, moving and renaming files. Claude Code's
-	// path checks deny them outside the working directory (the worktree),
-	// which tick's tripwires also watch.
-	allowed := []string{"Read", "Grep", "Glob", "Edit", "Write", fmt.Sprintf("Bash(%s:*)", testCmd), "Bash(rm:*)", "Bash(mv:*)"}
+	// rm, mv and mkdir are for deleting, moving and renaming files and
+	// creating directories. Claude Code's path checks deny them outside the
+	// working directory (the worktree), which tick's tripwires also watch.
+	allowed := []string{"Read", "Grep", "Glob", "Edit", "Write", fmt.Sprintf("Bash(%s:*)", testCmd), "Bash(rm:*)", "Bash(mv:*)", "Bash(mkdir:*)"}
 	ev, runErr := agentRun{
 		dir:       wt,
 		stdin:     item,
