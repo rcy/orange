@@ -119,22 +119,16 @@ func main() {
 	// Plan stage. Snapshot the queue up front so each item is processed at
 	// most once per run.
 	paths := mdFiles(q.ready)
-	fmt.Println("DEBUGX ASsH 3", paths)
 	if len(paths) == 0 {
 		fmt.Println("tick: no items in", q.ready)
 	}
 	for _, path := range paths {
 		name := filepath.Base(path)
-		fmt.Println("DEBUGX dnbd 1", name)
 
 		if err := os.Rename(path, filepath.Join(q.planning, name)); err != nil { // claim it
-			fmt.Println("DEBUGX 9b9m 0")
-
 			continue
 		}
 		if err := q.planItem(name, string(planPrompt)); err != nil {
-			fmt.Println("DEBUGX er6F 2 failures++")
-
 			failures++
 		}
 	}
