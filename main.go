@@ -3,8 +3,8 @@
 //	orange status show the queue (the default when no command is given):
 //	              items by state, the number of completed items and the
 //	              last 5, and the items waiting for you
-//	orange init   create .orange/ (the queue) in the current directory,
-//	              which must be inside a git repository
+//	orange init   create .orange/ (the queue, git-ignored) in the current
+//	              directory, which must be inside a git repository
 //	orange new    open $EDITOR for a description of the work, then save it
 //	              as .orange/N-slug.md (N is the next item number; Claude
 //	              names the slug)
@@ -110,8 +110,8 @@ const usage = `usage:
   orange [status]
                 show the queue: work in progress by state, how many items
                 are done and the last 5, and what is waiting for you (default)
-  orange init  create .orange/ (the work queue) in the current directory,
-                which must be inside a git repository
+  orange init  create .orange/ (the work queue, git-ignored) in the current
+                directory, which must be inside a git repository
   orange new    write a description in $EDITOR; it becomes .orange/N-slug.md
   orange run    process the queue, then exit (orange run -h for flags)
 `
@@ -166,9 +166,12 @@ func runInit(args []string) {
 
 // initQueue creates the queue in parent/.orange and returns its path. parent
 // must be inside a git work tree: that repo is where items without `repo:`
-// get built. .orange/ is added to the repo's local exclude file (never
-// committed) so the queue's churn never shows up in `git status`, which
-// tick's planning tripwire watches.
+// get built. The queue's churn must never show up in `git status`, which
+// tick's planning tripwire watches: setup writes .orange/.gitignore (`*`),
+// so the queue ignores itself, and as a fallback .orange/ is also added to
+// the repo's local exclude file (never committed). To commit the queue
+// instead, delete .orange/.gitignore (it is written only once, so it stays
+// gone) and the exclude entry.
 func initQueue(parent string) (string, error) {
 	top, err := gitutil.Run(parent, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -399,8 +402,13 @@ func lastHeadingLine(path string) int {
 	return last
 }
 
-// setup creates the queue's folders and default prompts, and migrates a
-// queue that still uses the old one-folder-per-state layout.
+// queueGitignore is the queue's own .gitignore: it ignores everything in the
+// queue, itself included, so the queue stays out of git wherever it lives and
+// however it was created.
+const queueGitignore = "# created by orange: keep the queue out of git\n*\n"
+
+// setup creates the queue's folders, default prompts and .gitignore, and
+// migrates a queue that still uses the old one-folder-per-state layout.
 func (q queue) setup() error {
 	for _, d := range []string{q.completed, q.logDir, filepath.Dir(q.planPromptFile)} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -410,10 +418,12 @@ func (q queue) setup() error {
 	if err := q.migrate(); err != nil {
 		return err
 	}
-	// Default prompts, written once so you can edit them.
+	// Default prompts and the queue's .gitignore, written once so you can
+	// edit them (delete .gitignore to commit the queue).
 	for path, text := range map[string]string{
-		q.planPromptFile: defaultPlanPrompt,
-		q.implPromptFile: defaultImplementPrompt,
+		q.planPromptFile:                     defaultPlanPrompt,
+		q.implPromptFile:                     defaultImplementPrompt,
+		filepath.Join(q.root, ".gitignore"): queueGitignore,
 	} {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {

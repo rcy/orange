@@ -123,6 +123,13 @@ func TestInitQueue(t *testing.T) {
 	if out, err := exec.Command("git", "-C", repo, "status", "--porcelain").Output(); err != nil || len(out) != 0 {
 		t.Errorf("git status after init = %q, %v; want clean", out, err)
 	}
+	gi, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+	if err != nil || !strings.Contains("\n"+string(gi), "\n*\n") {
+		t.Errorf(".orange/.gitignore = %q, %v; want a * line", gi, err)
+	}
+	if err := exec.Command("git", "-C", repo, "check-ignore", "-q", ".orange/1-test.md").Run(); err != nil {
+		t.Errorf("git check-ignore .orange/1-test.md: %v; want ignored", err)
+	}
 
 	// Re-running keeps edited prompts.
 	if err := os.WriteFile(q.planPromptFile, []byte("mine"), 0o644); err != nil {
@@ -137,6 +144,37 @@ func TestInitQueue(t *testing.T) {
 	exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
 	if n := strings.Count(string(exclude), "/.orange/"); n != 1 {
 		t.Errorf("exclude has /.orange/ %d times, want 1:\n%s", n, exclude)
+	}
+}
+
+// A queue set up without initQueue (orange run -dir, $AGENTS_DIR) has no
+// exclude entry, but still keeps itself out of git.
+func TestQueueSetupIgnoresItself(t *testing.T) {
+	repo := t.TempDir()
+	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
+		t.Skip("git not available")
+	}
+	q := newQueue(filepath.Join(repo, "sub", ".orange"))
+	if err := q.setup(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(q.root, "1-test.md"), []byte("---\nstate: draft\n---\nx\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "status", "--porcelain", "--untracked-files=all").Output(); err != nil || len(out) != 0 {
+		t.Errorf("git status after setup = %q, %v; want clean", out, err)
+	}
+
+	// Re-running setup keeps an edited .gitignore.
+	gi := filepath.Join(q.root, ".gitignore")
+	if err := os.WriteFile(gi, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.setup(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(gi); string(b) != "mine\n" {
+		t.Errorf("setup overwrote .gitignore: %q", b)
 	}
 }
 
