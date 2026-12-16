@@ -205,14 +205,7 @@ func (q queue) splitItem(name string) (err error) {
 	parent := itemBase(name)
 	children := make([]string, len(steps))
 	for i, s := range steps {
-		title := slugFor(s.Title)
-		if len(title) > 40 { // cut at a word boundary
-			title = title[:40]
-			if i := strings.LastIndex(title, "-"); i > 0 {
-				title = title[:i]
-			}
-			title = strings.TrimRight(title, "-.")
-		}
+		title := shortSlug(s.Title, 40)
 		children[i] = fmt.Sprintf("%s-%d-%s", parent, i+1, title)
 		if p, ok := q.findItem(children[i]); ok {
 			return fmt.Errorf("a child item already exists: %s", p)

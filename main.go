@@ -2,7 +2,10 @@
 //
 //	orange init   create .orange/ (the queue) in the current directory,
 //	              which must be inside a git repository
-//	orange run    process every item waiting in 1-plan/, 4-build/ and
+//	orange new    open $EDITOR for a description of the work, then save it
+//	              as 0-draft/N-slug.md (N is the next item number; Claude
+//	              names the slug)
+//	orange run   process every item waiting in 1-plan/, 4-build/ and
 //	              8-merge/, then exit
 //
 // The queue folders live in .orange/:
@@ -102,6 +105,7 @@ const queueDirName = ".orange"
 const usage = `usage:
   orange init   create .orange/ (the work queue) in the current directory,
                 which must be inside a git repository
+  orange new    write a description in $EDITOR; it becomes 0-draft/N-slug.md
   orange run    process the queue, then exit (orange run -h for flags)
 `
 
@@ -115,6 +119,8 @@ func main() {
 		runInit(os.Args[2:])
 	case "run":
 		runQueue(os.Args[2:])
+	case "new":
+		runNew(os.Args[2:])
 	case "-h", "-help", "--help", "help":
 		fmt.Print(usage)
 	default:
@@ -191,13 +197,11 @@ func findQueue(dir string) (string, bool) {
 	}
 }
 
-func runQueue(args []string) {
-	fs := flag.NewFlagSet("orange run", flag.ExitOnError)
-	dir := fs.String("dir", os.Getenv("AGENTS_DIR"), "queue directory (default $AGENTS_DIR, else the nearest .orange/)")
-	budget := fs.String("budget", "5", "max USD per implement run (--max-budget-usd)")
-	fs.Parse(args)
-
-	if *dir == "" {
+// resolveQueueDir returns the absolute queue directory: dir if set (the -dir
+// flag, which defaults to $AGENTS_DIR), else the nearest .orange/ above the
+// current directory. It exits on failure.
+func resolveQueueDir(dir string) string {
+	if dir == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
 			fatalf("%v", err)
@@ -206,13 +210,22 @@ func runQueue(args []string) {
 		if !ok {
 			fatalf("no %s found here or in any parent directory; run 'orange init'", queueDirName)
 		}
-		*dir = found
+		dir = found
 	}
-	abs, err := filepath.Abs(*dir)
+	abs, err := filepath.Abs(dir)
 	if err != nil {
 		fatalf("%v", err)
 	}
-	q := newQueue(abs)
+	return abs
+}
+
+func runQueue(args []string) {
+	fs := flag.NewFlagSet("orange run", flag.ExitOnError)
+	dir := fs.String("dir", os.Getenv("AGENTS_DIR"), "queue directory (default $AGENTS_DIR, else the nearest .orange/)")
+	budget := fs.String("budget", "5", "max USD per implement run (--max-budget-usd)")
+	fs.Parse(args)
+
+	q := newQueue(resolveQueueDir(*dir))
 	if err := q.setup(); err != nil {
 		fatalf("%v", err)
 	}

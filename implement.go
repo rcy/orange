@@ -437,6 +437,20 @@ func slugFor(name string) string {
 	return strings.Trim(s, "-.")
 }
 
+// shortSlug is slugFor(text) cut to at most max characters at a word
+// boundary.
+func shortSlug(text string, max int) string {
+	s := slugFor(text)
+	if len(s) > max {
+		s = s[:max]
+		if i := strings.LastIndex(s, "-"); i > 0 {
+			s = s[:i]
+		}
+		s = strings.TrimRight(s, "-.")
+	}
+	return s
+}
+
 func tail(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	if len(lines) > n {
