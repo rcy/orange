@@ -70,7 +70,7 @@ func (q queue) commitItem(itemPath string) (err error) {
 	if err != nil {
 		return err
 	}
-	slug := slugFor(name)
+	slug := item.SlugFor(name)
 	branch := "orange/" + slug
 	wt, err := gitutil.WorktreePath(repo, slug)
 	if err != nil {

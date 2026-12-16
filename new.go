@@ -17,10 +17,6 @@ import (
 	"orange/internal/item"
 )
 
-// newItemComment is the first line of the file `orange new` opens. It is
-// removed from what you write.
-const newItemComment = "# write a brief description of work you want done"
-
 var itemNumber = regexp.MustCompile(`^(\d+)-`)
 
 // nextItemNumber is one more than the highest leading number on any item in
@@ -39,33 +35,6 @@ func (q queue) nextItemNumber() int {
 		}
 	}
 	return max + 1
-}
-
-// cleanDescription removes the template comment and surrounding whitespace.
-func cleanDescription(raw string) string {
-	var kept []string
-	for _, l := range strings.Split(raw, "\n") {
-		if strings.TrimSpace(l) == newItemComment {
-			continue
-		}
-		kept = append(kept, l)
-	}
-	return strings.TrimSpace(strings.Join(kept, "\n"))
-}
-
-// fallbackSlug names an item from the first non-empty line of its
-// description.
-func fallbackSlug(desc string) string {
-	for _, l := range strings.Split(desc, "\n") {
-		if strings.TrimSpace(l) == "" {
-			continue
-		}
-		if s := shortSlug(l, 40); s != "" {
-			return s
-		}
-		break
-	}
-	return "item"
 }
 
 // slugger names a work item from its description.
@@ -120,7 +89,7 @@ func (q queue) claudeSlug(desc string) (string, error) {
 	if err := json.Unmarshal(ev.StructuredOutput, &res); err != nil {
 		return "", fmt.Errorf("reading the slug: %w", err)
 	}
-	s := shortSlug(res.Slug, 40)
+	s := item.ShortSlug(res.Slug, 40)
 	if s == "" {
 		return "", errors.New("claude returned an empty slug")
 	}
@@ -137,14 +106,14 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 	}
 	s, err := slug(desc)
 	if err == nil {
-		s = shortSlug(s, 40)
+		s = item.ShortSlug(s, 40)
 		if s == "" {
 			err = errors.New("empty slug")
 		}
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "couldn't get a slug from claude (%v); using the first line\n", err)
-		s = fallbackSlug(desc)
+		s = item.FallbackSlug(desc)
 	}
 	path := filepath.Join(q.root, fmt.Sprintf("%d-%s.md", q.nextItemNumber(), s))
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
@@ -160,7 +129,7 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 }
 
 // editDescription opens $EDITOR (default vi) on a temp file starting with
-// newItemComment and returns what was written, minus the comment.
+// item.NewItemComment and returns what was written, minus the comment.
 func editDescription() (string, error) {
 	f, err := os.CreateTemp("", "orange-new-*.md")
 	if err != nil {
@@ -168,7 +137,7 @@ func editDescription() (string, error) {
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
-	if _, err := f.WriteString(newItemComment + "\n\n"); err != nil {
+	if _, err := f.WriteString(item.NewItemComment +"\n\n"); err != nil {
 		f.Close()
 		return "", err
 	}
@@ -189,7 +158,7 @@ func editDescription() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return cleanDescription(string(data)), nil
+	return item.CleanDescription(string(data)), nil
 }
 
 func runNew(args []string) {

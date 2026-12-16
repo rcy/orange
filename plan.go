@@ -127,7 +127,7 @@ func (q queue) planItem(itemPath, prompt string, maySplit bool) (err error) {
 
 	// The item's worktree is created here, at planning, and lives until the
 	// merge stage removes it. The planner never runs in your checkout.
-	slug := slugFor(name)
+	slug := item.SlugFor(name)
 	branch := "orange/" + slug
 	wt, err := gitutil.WorktreePath(repo, slug)
 	if err != nil {

@@ -143,16 +143,3 @@ func TestQueueSetupIgnoresItself(t *testing.T) {
 		t.Errorf("setup overwrote .gitignore: %q", b)
 	}
 }
-
-func TestSlugFor(t *testing.T) {
-	for in, want := range map[string]string{
-		"dark-mode.md":      "dark-mode",
-		"Add Dark Mode!.md": "add-dark-mode",
-		"..weird//name..md": "weird-name",
-		"v1.2_fix.md":       "v1.2_fix",
-	} {
-		if got := slugFor(in); got != want {
-			t.Errorf("slugFor(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

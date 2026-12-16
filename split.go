@@ -140,7 +140,7 @@ func (q queue) splitItem(itemPath string) (err error) {
 	n := q.nextItemNumber()
 	prefix := strings.Join(q.lineageNumbers(itemPath), "-")
 	for i, s := range steps {
-		title := shortSlug(s.Title, 40)
+		title := item.ShortSlug(s.Title, 40)
 		if title == "" {
 			title = "step"
 		}
@@ -193,7 +193,7 @@ func (q queue) splitItem(itemPath string) (err error) {
 
 	// The parent's worktree and branch were made at planning but never used.
 	var notes []string
-	slug := slugFor(name)
+	slug := item.SlugFor(name)
 	branch := "orange/" + slug
 	if wt, err := gitutil.WorktreePath(repo, slug); err == nil {
 		if _, err := os.Stat(wt); err == nil {

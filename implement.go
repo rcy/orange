@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"orange/internal/agent"
@@ -124,7 +123,7 @@ func (q queue) implementItem(itemPath, prompt, budget string) (err error) {
 		base = defaultBase
 	}
 
-	slug = slugFor(name)
+	slug = item.SlugFor(name)
 	branch = "orange/" + slug
 	path, err := gitutil.WorktreePath(repo, slug)
 	if err != nil {
@@ -301,28 +300,6 @@ func (q queue) implementItem(itemPath, prompt, budget string) (err error) {
 	}
 	fmt.Printf("implemented %s  (branch %s)\n", name, branch)
 	return nil
-}
-
-var nonSlug = regexp.MustCompile(`[^a-z0-9._-]+`)
-
-// slugFor turns an item filename into a branch- and directory-safe name.
-func slugFor(name string) string {
-	s := nonSlug.ReplaceAllString(strings.ToLower(strings.TrimSuffix(name, ".md")), "-")
-	return strings.Trim(s, "-.")
-}
-
-// shortSlug is slugFor(text) cut to at most max characters at a word
-// boundary.
-func shortSlug(text string, max int) string {
-	s := slugFor(text)
-	if len(s) > max {
-		s = s[:max]
-		if i := strings.LastIndex(s, "-"); i > 0 {
-			s = s[:i]
-		}
-		s = strings.TrimRight(s, "-.")
-	}
-	return s
 }
 
 func tail(s string, n int) string {
