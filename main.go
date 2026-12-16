@@ -13,7 +13,7 @@
 //
 // Work in progress lives directly in .orange/, one markdown file per item;
 // finished items move to .orange/completed/. The queue is a state machine
-// (see workflow.go): an item's state is `state:` in its frontmatter, and it
+// (see internal/workflow): an item's state is `state:` in its frontmatter, and it
 // moves between states only through an event. Each move is recorded at the
 // end of the item:
 //
@@ -76,6 +76,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"orange/internal/workflow"
 )
 
 type queue struct {
@@ -85,14 +87,14 @@ type queue struct {
 	logDir                         string
 	planPromptFile, implPromptFile string
 
-	wf workflow // the states and the events that move items between them
+	wf workflow.Workflow // the states and the events that move items between them
 }
 
 func newQueue(dir string) queue {
 	return queue{
 		root:           dir,
 		completed:      filepath.Join(dir, "completed"),
-		wf:             defaultWorkflow,
+		wf:             workflow.Default,
 		logDir:         filepath.Join(dir, "logs"),
 		planPromptFile: filepath.Join(dir, "prompts", "plan.md"),
 		implPromptFile: filepath.Join(dir, "prompts", "implement.md"),
@@ -357,17 +359,17 @@ func (q queue) waitingLines() []string {
 			lines = append(lines, fmt.Sprintf("%s:1: %v; set state: in the frontmatter", p, err))
 			continue
 		}
-		s, _ := q.wf.state(name)
+		s, _ := q.wf.State(name)
 		if ev, line := pendingTx(p); ev != "" {
-			if _, ok := q.wf.next(name, ev); !ok {
+			if _, ok := q.wf.Next(name, ev); !ok {
 				lines = append(lines, fmt.Sprintf("%s:%d: %s: unknown event %q in %s; use %s",
-					p, line, name, ev, name, q.wf.eventsHint(name)))
+					p, line, name, ev, name, q.wf.Hint(name)))
 				continue
 			}
 		}
 		if s.Hint != "" {
 			lines = append(lines, fmt.Sprintf("%s:%d: %s: %s, then add %s",
-				p, lastHeadingLine(p), name, s.Hint, q.wf.eventsHint(name)))
+				p, lastHeadingLine(p), name, s.Hint, q.wf.Hint(name)))
 		}
 	}
 	// A split parent is tick's, but a stuck child stalls the whole job.
@@ -458,7 +460,7 @@ func (q queue) migrate() error {
 		dir := filepath.Join(q.root, l.dir)
 		for _, p := range mdFiles(dir) {
 			destDir := q.root
-			if l.state == finalState {
+			if l.state == workflow.Final {
 				destDir = q.completed
 			}
 			dest := filepath.Join(destDir, filepath.Base(p))

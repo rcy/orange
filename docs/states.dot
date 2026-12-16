@@ -2,7 +2,7 @@
 // items between states. Items in progress live in .orange/; done items move
 // to .orange/completed/.
 // Edge labels are event names (the "tx: <event>" line recorded in the item);
-// the table itself is defaultWorkflow in workflow.go.
+// the table itself is workflow.Default in internal/workflow/workflow.go.
 // Render: dot -Tsvg states.dot -o states.svg
 //
 // Node style  = who owns the state:

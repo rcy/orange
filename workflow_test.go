@@ -17,12 +17,6 @@ func fixClock(t *testing.T) string {
 	return "2026-12-16 01:34"
 }
 
-func TestDefaultWorkflowValid(t *testing.T) {
-	if err := defaultWorkflow.validate(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestItemState(t *testing.T) {
 	q := newTestQueue(t)
 	for _, c := range []struct{ body, want string }{
@@ -41,49 +35,6 @@ func TestItemState(t *testing.T) {
 	write(t, p, "---\nstate: bogus\n---\n")
 	if _, err := q.itemState(p); err == nil || !strings.Contains(err.Error(), "bogus") {
 		t.Errorf("unknown state: got %v", err)
-	}
-}
-
-func TestWorkflowNext(t *testing.T) {
-	w := defaultWorkflow
-	for _, c := range []struct{ from, event, to string }{
-		{"draft", "start", "plan"},
-		{"plan", "start", "planning"},
-		{"planning", "done", "plan-review"},
-		{"planning", "fail", "plan"},
-		{"plan-review", "approve", "build"},
-		{"build-review", "approve", "merge"},
-		{"merge-blocked", "retry", "merge"},
-		{"split", "done", "done"},
-	} {
-		if got, ok := w.next(c.from, c.event); !ok || got != c.to {
-			t.Errorf("next(%s, %s) = %q, %v; want %q", c.from, c.event, got, ok, c.to)
-		}
-	}
-	if _, ok := w.next("draft", "approve"); ok {
-		t.Error("approve from draft: want not ok")
-	}
-	if _, ok := w.next("plan-review", "nonsense"); ok {
-		t.Error("unknown event: want not ok")
-	}
-	if got := w.eventsHint("plan-review"); got != "tx: approve or tx: revise" {
-		t.Errorf("eventsHint = %q", got)
-	}
-}
-
-func TestValidateRejects(t *testing.T) {
-	states := []stateDef{{Name: "a"}, {Name: "b"}}
-	dup := workflow{States: states, Transitions: []transition{{"a", "go", "b"}, {"a", "go", "a"}}}
-	if err := dup.validate(); err == nil {
-		t.Error("duplicate (From, Event): want error")
-	}
-	unknown := workflow{States: states, Transitions: []transition{{"a", "go", "c"}}}
-	if err := unknown.validate(); err == nil {
-		t.Error("unknown To: want error")
-	}
-	dupState := workflow{States: []stateDef{{Name: "a"}, {Name: "a"}}}
-	if err := dupState.validate(); err == nil {
-		t.Error("duplicate state: want error")
 	}
 }
 
