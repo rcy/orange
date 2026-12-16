@@ -27,7 +27,7 @@ func TestShortSlug(t *testing.T) {
 	for in, want := range map[string]string{
 		"Fix Login!": "fix-login",
 		"Add a dark mode toggle to the settings page and remember it": "add-a-dark-mode-toggle-to-the-settings",
-		"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz":          "abcdefghijklmnopqrstuvwxyzabcdefghijklmn",
+		"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz":        "abcdefghijklmnopqrstuvwxyzabcdefghijklmn",
 		"!!!": "",
 	} {
 		got := shortSlug(in, 40)
@@ -56,11 +56,11 @@ func TestNextItemNumber(t *testing.T) {
 
 func TestCleanDescription(t *testing.T) {
 	for raw, want := range map[string]string{
-		newItemComment + "\n\nAdd a thing\n":                 "Add a thing",
-		newItemComment + "\n# Heading\n\nbody\n":             "# Heading\n\nbody",
-		"  " + newItemComment + "  \n\n\n":                   "",
-		newItemComment + "\n":                                "",
-		"first\n" + newItemComment + "\nsecond\n":            "first\nsecond",
+		newItemComment + "\n\nAdd a thing\n":      "Add a thing",
+		newItemComment + "\n# Heading\n\nbody\n":  "# Heading\n\nbody",
+		"  " + newItemComment + "  \n\n\n":        "",
+		newItemComment + "\n":                     "",
+		"first\n" + newItemComment + "\nsecond\n": "first\nsecond",
 	} {
 		if got := cleanDescription(raw); got != want {
 			t.Errorf("cleanDescription(%q) = %q, want %q", raw, got, want)
@@ -70,8 +70,8 @@ func TestCleanDescription(t *testing.T) {
 
 func TestFallbackSlug(t *testing.T) {
 	for in, want := range map[string]string{
-		"Fix Login Page\nmore detail here": "fix-login-page",
-		"\n\n  Add Dark Mode  \n":          "add-dark-mode",
+		"Fix Login Page\nmore detail here":                            "fix-login-page",
+		"\n\n  Add Dark Mode  \n":                                     "add-dark-mode",
 		"Add a dark mode toggle to the settings page and remember it": "add-a-dark-mode-toggle-to-the-settings",
 		"!!! ???": "item",
 		"":        "item",

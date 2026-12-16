@@ -111,7 +111,7 @@ func appendSection(path, heading, body string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "\n\n## %s (%s)\n\n%s\n", heading, time.Now().Format(stamp),strings.TrimSpace(body))
+	_, err = fmt.Fprintf(f, "\n\n## %s (%s)\n\n%s\n", heading, time.Now().Format(stamp), strings.TrimSpace(body))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
