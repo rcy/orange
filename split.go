@@ -185,7 +185,7 @@ func (q queue) splitItem(name string) (err error) {
 		if mvErr := os.Rename(item, filepath.Join(q.blocked, name)); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
-		fmt.Fprintf(os.Stderr, "tick: BLOCKED %s: %v\n", name, err)
+		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
 	}()
 
 	fm, err := frontmatter(item)
@@ -277,7 +277,7 @@ func (q queue) splitItem(name string) (err error) {
 	if err := os.Rename(item, filepath.Join(q.split, name)); err != nil {
 		return err
 	}
-	fmt.Printf("tick: split %s into %d steps (first: %s)\n", name, len(steps), children[0])
+	fmt.Printf("split %s into %d steps (first: %s)\n", name, len(steps), children[0])
 	return nil
 }
 
@@ -323,7 +323,7 @@ func (q queue) finishParents() {
 		name := filepath.Base(path)
 		kids := q.childrenOf(itemBase(name))
 		if len(kids) == 0 {
-			fmt.Fprintf(os.Stderr, "tick: WARNING %s is in %s but has no children\n", name, folder(q.split))
+			fmt.Fprintf(os.Stderr, "WARNING %s is in %s but has no children\n", name, folder(q.split))
 			continue
 		}
 		var b strings.Builder
@@ -348,14 +348,14 @@ func (q queue) finishParents() {
 		}
 		body := fmt.Sprintf("All %d steps have landed:\n\n%s", len(kids), b.String())
 		if err := appendSection(path, "Done", body); err != nil {
-			fmt.Fprintf(os.Stderr, "tick: WARNING %s: %v\n", name, err)
+			fmt.Fprintf(os.Stderr, "WARNING %s: %v\n", name, err)
 			continue
 		}
 		if err := os.Rename(path, filepath.Join(q.done, name)); err != nil {
-			fmt.Fprintf(os.Stderr, "tick: WARNING %s: %v\n", name, err)
+			fmt.Fprintf(os.Stderr, "WARNING %s: %v\n", name, err)
 			continue
 		}
-		fmt.Printf("tick: finished %s (all %d steps merged)\n", name, len(kids))
+		fmt.Printf("finished %s (all %d steps merged)\n", name, len(kids))
 	}
 }
 

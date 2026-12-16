@@ -1,5 +1,8 @@
 // orange — a folder-based work queue for Claude agents.
 //
+//	orange status show the queue (the default when no command is given):
+//	              drafts, in-flight work, the number of completed items and
+//	              the last 5, and the items waiting for you
 //	orange init   create .orange/ (the queue) in the current directory,
 //	              which must be inside a git repository
 //	orange new    open $EDITOR for a description of the work, then save it
@@ -103,7 +106,10 @@ func newQueue(dir string) queue {
 const queueDirName = ".orange"
 
 const usage = `usage:
-  orange init   create .orange/ (the work queue) in the current directory,
+  orange [status]
+                show the queue: drafts, work in progress, how many items are
+                done and the last 5, and what is waiting for you (default)
+  orange init  create .orange/ (the work queue) in the current directory,
                 which must be inside a git repository
   orange new    write a description in $EDITOR; it becomes 0-draft/N-slug.md
   orange run    process the queue, then exit (orange run -h for flags)
@@ -111,10 +117,12 @@ const usage = `usage:
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
+		runStatus(nil)
+		return
 	}
 	switch os.Args[1] {
+	case "status":
+		runStatus(os.Args[2:])
 	case "init":
 		runInit(os.Args[2:])
 	case "run":
@@ -124,7 +132,12 @@ func main() {
 	case "-h", "-help", "--help", "help":
 		fmt.Print(usage)
 	default:
-		fmt.Fprintf(os.Stderr, "orange: unknown command %q\n\n%s", os.Args[1], usage)
+		if strings.HasPrefix(os.Args[1], "-") {
+			// Flags with no command go to the default command, status.
+			runStatus(os.Args[1:])
+			return
+		}
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n%s", os.Args[1], usage)
 		os.Exit(2)
 	}
 }
@@ -140,11 +153,11 @@ func runInit(args []string) {
 	}
 	dir, err := initQueue(cwd)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "orange: %v\n", err)
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Printf("orange: queue ready in %s\n", dir)
-	fmt.Printf("orange: write items in %s, move them to %s, then 'orange run'\n",
+	fmt.Printf("queue ready in %s\n", dir)
+	fmt.Printf("write items in %s, move them to %s, then 'orange run'\n",
 		folder(newQueue(dir).draft), folder(newQueue(dir).ready))
 }
 
@@ -250,12 +263,12 @@ func runQueue(args []string) {
 	// most once per run.
 	paths := mdFiles(q.ready)
 	if len(paths) == 0 {
-		fmt.Println("tick: no items in", q.ready)
+		fmt.Println("no items in", q.ready)
 	}
 	for _, path := range paths {
 		name := filepath.Base(path)
 		if dep := q.waitingOn(path); dep != "" {
-			fmt.Printf("tick: holding %s until %s is done\n", name, dep)
+			fmt.Printf("holding %s until %s is done\n", name, dep)
 			continue
 		}
 		if err := os.Rename(path, filepath.Join(q.planning, name)); err != nil { // claim it
@@ -269,12 +282,12 @@ func runQueue(args []string) {
 	// Implement stage.
 	paths = mdFiles(q.approved)
 	if len(paths) == 0 {
-		fmt.Println("tick: no items in", q.approved)
+		fmt.Println("no items in", q.approved)
 	}
 	for _, path := range paths {
 		name := filepath.Base(path)
 		if dep := q.waitingOn(path); dep != "" {
-			fmt.Printf("tick: holding %s until %s is done\n", name, dep)
+			fmt.Printf("holding %s until %s is done\n", name, dep)
 			continue
 		}
 		if latestPlanKind(path) == "split" {
@@ -295,7 +308,7 @@ func runQueue(args []string) {
 	// Merge stage.
 	paths = mdFiles(q.accepted)
 	if len(paths) == 0 {
-		fmt.Println("tick: no items in", q.accepted)
+		fmt.Println("no items in", q.accepted)
 	}
 	for _, path := range paths {
 		if err := q.commitItem(filepath.Base(path)); err != nil {
@@ -318,6 +331,20 @@ func runQueue(args []string) {
 // (and most editors' error parsers) make these lines clickable. LINE is the
 // item's last "## " heading: the newest plan, Blocked or Implemented note.
 func (q queue) printWaiting() {
+	fmt.Print(waitingBlock(q.waitingLines()))
+}
+
+// waitingBlock formats waiting lines as printWaiting and status show them.
+func waitingBlock(lines []string) string {
+	if len(lines) == 0 {
+		return "nothing waiting for you\n"
+	}
+	return fmt.Sprintf("%d item(s) waiting for you:\n%s\n", len(lines), strings.Join(lines, "\n"))
+}
+
+// waitingLines returns one "/full/path:LINE: folder: what to do" line per
+// item waiting on a human, plus split parents with a stuck child.
+func (q queue) waitingLines() []string {
 	folders := []struct{ dir, why string }{
 		{q.planned, "review the plan"},
 		{q.blocked, "answer the questions"},
@@ -336,11 +363,7 @@ func (q queue) printWaiting() {
 			lines = append(lines, fmt.Sprintf("%s:%d: %s: step %s is stuck in %s", p, lastHeadingLine(p), filepath.Base(q.split), child, where))
 		}
 	}
-	if len(lines) == 0 {
-		fmt.Println("tick: nothing waiting for you")
-		return
-	}
-	fmt.Printf("tick: %d item(s) waiting for you:\n%s\n", len(lines), strings.Join(lines, "\n"))
+	return lines
 }
 
 // lastHeadingLine returns the 1-based line number of the last "## " heading
@@ -395,6 +418,6 @@ func mdFiles(dir string) []string {
 }
 
 func fatalf(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "tick: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
 	os.Exit(1)
 }

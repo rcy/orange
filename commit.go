@@ -48,7 +48,7 @@ func (q queue) commitItem(name string) (err error) {
 		if mvErr := os.Rename(item, filepath.Join(q.mergeBlocked, name)); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
-		fmt.Fprintf(os.Stderr, "tick: BLOCKED %s: %v\n", name, err)
+		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
 	}()
 
 	fm, err := frontmatter(item)
@@ -117,7 +117,7 @@ func (q queue) commitItem(name string) (err error) {
 			return fmt.Errorf("merging %s into %s conflicts", base, branch)
 		}
 		if synced != "" {
-			fmt.Printf("tick: %s\n", synced)
+			fmt.Println(synced)
 			// This combination of code hasn't been tested yet.
 			if testCmd := fm["test"]; testCmd != "" {
 				if out, err := runTests(wt, testCmd); err != nil {
@@ -130,7 +130,7 @@ func (q queue) commitItem(name string) (err error) {
 	}
 
 	// 2. Squash into your checkout.
-	fmt.Printf("tick: squashing %s (%s into %s in %s)\n", name, branch, base, top)
+	fmt.Printf("squashing %s (%s into %s in %s)\n", name, branch, base, top)
 	if out, err := exec.Command("git", "-C", top, "merge", "--squash", branch).CombinedOutput(); err != nil {
 		undo := "main is unchanged"
 		if resetErr := exec.Command("git", "-C", top, "reset", "--merge").Run(); resetErr != nil {
@@ -183,12 +183,12 @@ func (q queue) commitItem(name string) (err error) {
 	if err := os.Rename(item, filepath.Join(q.done, name)); err != nil {
 		return err
 	}
-	fmt.Printf("tick: merged %s  (squashed %s into %s as %s)\n", name, branch, base, sha)
+	fmt.Printf("merged %s  (squashed %s into %s as %s)\n", name, branch, base, sha)
 	// The commit is on main, so the item stays done; incomplete cleanup is
 	// only a warning (also recorded in the Merged note).
 	for _, n := range notes {
 		if strings.HasPrefix(n, "Could not") {
-			fmt.Fprintf(os.Stderr, "tick: WARNING %s: %s\n", name, n)
+			fmt.Fprintf(os.Stderr, "WARNING %s: %s\n", name, n)
 		}
 	}
 	return nil

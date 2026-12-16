@@ -139,7 +139,7 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "orange: couldn't get a slug from claude (%v); using the first line\n", err)
+		fmt.Fprintf(os.Stderr, "couldn't get a slug from claude (%v); using the first line\n", err)
 		s = fallbackSlug(desc)
 	}
 	path := filepath.Join(q.draft, fmt.Sprintf("%d-%s.md", q.nextItemNumber(), s))
@@ -201,12 +201,12 @@ func runNew(args []string) {
 		fatalf("%v", err)
 	}
 	if desc == "" {
-		fmt.Fprintln(os.Stderr, "orange: empty description; nothing created")
+		fmt.Fprintln(os.Stderr, "empty description; nothing created")
 		os.Exit(1)
 	}
 	path, err := q.newItem(desc, q.claudeSlug)
 	if err != nil {
 		fatalf("%v", err)
 	}
-	fmt.Printf("orange: created %s\n", path)
+	fmt.Printf("created %s\n", path)
 }

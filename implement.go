@@ -103,7 +103,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 		if mvErr := os.Rename(item, filepath.Join(q.blocked, name)); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
-		fmt.Fprintf(os.Stderr, "tick: BLOCKED %s: %v\n", name, err)
+		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
 	}()
 
 	fm, err := frontmatter(item)
@@ -140,7 +140,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	if sha, err := wipCommit(wt, slug); err != nil {
 		return fmt.Errorf("committing leftover changes in the worktree: %w", err)
 	} else if sha != "" {
-		fmt.Printf("tick: committed leftover changes in %s as %s (wip: %s)\n", wt, sha, slug)
+		fmt.Printf("committed leftover changes in %s as %s (wip: %s)\n", wt, sha, slug)
 	}
 
 	// Bring the branch up to date with the base before the agent starts. On
@@ -156,11 +156,11 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 		return fmt.Errorf("merging %s into %s conflicts; the agent did not run", base, branch)
 	}
 	if synced != "" {
-		fmt.Printf("tick: %s\n", synced)
+		fmt.Println(synced)
 	}
 
 	logPath = logPathFor(q.logDir, name, "implement")
-	fmt.Printf("tick: implementing %s in %s (branch %s)\n", name, wt, branch)
+	fmt.Printf("implementing %s in %s (branch %s)\n", name, wt, branch)
 
 	// Tripwires: the main checkout must not change, and the agent must not
 	// commit (tick does that).
@@ -289,7 +289,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	if err := os.Rename(item, filepath.Join(q.review, name)); err != nil {
 		return err
 	}
-	fmt.Printf("tick: implemented %s  (branch %s)\n", name, branch)
+	fmt.Printf("implemented %s  (branch %s)\n", name, branch)
 	return nil
 }
 

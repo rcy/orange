@@ -91,7 +91,7 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 		if mvErr := os.Rename(item, filepath.Join(q.ready, name)); mvErr != nil {
 			err = fmt.Errorf("%w (and could not requeue: %v)", err, mvErr)
 		}
-		msg := fmt.Sprintf("tick: FAILED %s: %v", name, err)
+		msg := fmt.Sprintf("FAILED %s: %v", name, err)
 		if logPath != "" {
 			msg += fmt.Sprintf("  (log: %s)", logPath)
 		}
@@ -134,7 +134,7 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 	}
 
 	logPath = logPathFor(q.logDir, name, "plan")
-	fmt.Printf("tick: planning %s in %s (branch %s)\n", name, wt, branch)
+	fmt.Printf("planning %s in %s (branch %s)\n", name, wt, branch)
 
 	// Tripwires: your checkout must not change at all. In the worktree,
 	// tracked files and HEAD must not change; untracked files (test output)
@@ -170,7 +170,7 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 		return err
 	}
 	if before != after {
-		fmt.Fprintf(os.Stderr, "tick: git status before:\n%s\ntick: git status after:\n%s\n", before, after)
+		fmt.Fprintf(os.Stderr, "git status before:\n%s\ngit status after:\n%s\n", before, after)
 		return errors.New("main checkout changed during planning")
 	}
 	wtAfter, err := git(wt, "status", "--porcelain", "--untracked-files=no")
@@ -178,7 +178,7 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 		return err
 	}
 	if wtBefore != wtAfter {
-		fmt.Fprintf(os.Stderr, "tick: worktree status before:\n%s\ntick: worktree status after:\n%s\n", wtBefore, wtAfter)
+		fmt.Fprintf(os.Stderr, "worktree status before:\n%s\nworktree status after:\n%s\n", wtBefore, wtAfter)
 		return errors.New("tracked files in the worktree changed during planning")
 	}
 	if headAfter, err := git(wt, "rev-parse", "HEAD"); err != nil || headAfter != headBefore {
@@ -217,6 +217,6 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 	if err := os.Rename(item, filepath.Join(q.planned, name)); err != nil {
 		return err
 	}
-	fmt.Printf("tick: planned  %s  (%s; log: %s)\n", name, res.Kind, logPath)
+	fmt.Printf("planned  %s  (%s; log: %s)\n", name, res.Kind, logPath)
 	return nil
 }
