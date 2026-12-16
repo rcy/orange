@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,14 +52,90 @@ func TestRepoFor(t *testing.T) {
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
 		t.Skip("git not available")
 	}
-	if got, err := repoFor(writeItem(t, "---\nrepo: "+repo+"\n---\n")); err != nil || got != repo {
+	if got, err := repoFor(writeItem(t, "---\nrepo: "+repo+"\n---\n"), ""); err != nil || got != repo {
 		t.Fatalf("repoFor = %q, %v; want %q", got, err, repo)
 	}
-	if _, err := repoFor(writeItem(t, "no frontmatter\n")); err == nil {
+	if _, err := repoFor(writeItem(t, "no frontmatter\n"), ""); err == nil {
 		t.Fatal("missing repo: want error")
 	}
-	if _, err := repoFor(writeItem(t, "---\nrepo: "+t.TempDir()+"\n---\n")); err == nil {
+	if got, err := repoFor(writeItem(t, "no frontmatter\n"), repo); err != nil || got != repo {
+		t.Fatalf("repoFor with fallback = %q, %v; want %q", got, err, repo)
+	}
+	if _, err := repoFor(writeItem(t, "---\nrepo: "+t.TempDir()+"\n---\n"), ""); err == nil {
 		t.Fatal("non-git dir: want error")
+	}
+}
+
+func TestDefaultRepo(t *testing.T) {
+	if got := newQueue("/x/proj/.orange").defaultRepo(); got != "/x/proj" {
+		t.Errorf("defaultRepo = %q, want /x/proj", got)
+	}
+	if got := newQueue("/x/agents").defaultRepo(); got != "" {
+		t.Errorf("defaultRepo = %q, want empty for a non-.orange queue", got)
+	}
+}
+
+func TestFindQueue(t *testing.T) {
+	root := t.TempDir()
+	deep := filepath.Join(root, "a", "b", "c")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := findQueue(deep); ok {
+		t.Fatal("found a queue before one exists")
+	}
+	want := filepath.Join(root, "a", ".orange")
+	if err := os.Mkdir(want, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := findQueue(deep); !ok || got != want {
+		t.Fatalf("findQueue = %q, %v; want %q", got, ok, want)
+	}
+}
+
+func TestInitQueueOutsideGit(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := initQueue(dir); err == nil {
+		t.Fatal("init outside a git repo: want error")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".orange")); !os.IsNotExist(err) {
+		t.Fatalf(".orange created outside a git repo (stat err %v)", err)
+	}
+}
+
+func TestInitQueue(t *testing.T) {
+	repo := t.TempDir()
+	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
+		t.Skip("git not available")
+	}
+	dir, err := initQueue(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := newQueue(dir)
+	for _, d := range []string{q.draft, q.ready, q.planning, q.planned, q.approved, q.split,
+		q.hacking, q.blocked, q.review, q.accepted, q.mergeBlocked, q.done, q.logDir} {
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+			t.Errorf("missing folder %s", d)
+		}
+	}
+	if out, err := exec.Command("git", "-C", repo, "status", "--porcelain").Output(); err != nil || len(out) != 0 {
+		t.Errorf("git status after init = %q, %v; want clean", out, err)
+	}
+
+	// Re-running keeps edited prompts.
+	if err := os.WriteFile(q.planPromptFile, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initQueue(repo); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(q.planPromptFile); string(b) != "mine" {
+		t.Errorf("re-init overwrote the plan prompt: %q", b)
+	}
+	exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
+	if n := strings.Count(string(exclude), "/.orange/"); n != 1 {
+		t.Errorf("exclude has /.orange/ %d times, want 1:\n%s", n, exclude)
 	}
 }
 

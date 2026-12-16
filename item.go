@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -30,15 +31,19 @@ func frontmatter(path string) (map[string]string, error) {
 	return fm, s.Err()
 }
 
-// repoFor returns the `repo:` value from the item's frontmatter, with ~ expanded.
-func repoFor(path string) (string, error) {
+// repoFor returns the `repo:` value from the item's frontmatter, with ~
+// expanded, or fallback when there is none.
+func repoFor(path, fallback string) (string, error) {
 	fm, err := frontmatter(path)
 	if err != nil {
 		return "", err
 	}
 	repo := fm["repo"]
 	if repo == "" {
-		return "", errors.New("no 'repo:' in frontmatter")
+		if fallback == "" {
+			return "", errors.New("no 'repo:' in frontmatter, and the queue is not a .orange/ inside a repo")
+		}
+		repo = fallback
 	}
 	if repo == "~" || strings.HasPrefix(repo, "~/") {
 		home, err := os.UserHomeDir()
@@ -51,6 +56,15 @@ func repoFor(path string) (string, error) {
 		return "", fmt.Errorf("repo is not a git work tree: %s", repo)
 	}
 	return repo, nil
+}
+
+// defaultRepo is the repo for items without `repo:`: the directory holding
+// the queue when the queue is a .orange/ directory, else "" (none).
+func (q queue) defaultRepo() string {
+	if filepath.Base(q.root) == queueDirName {
+		return filepath.Dir(q.root)
+	}
+	return ""
 }
 
 // appendSection appends "## <heading> (<timestamp>)" and body to the item.

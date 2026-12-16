@@ -1,4 +1,7 @@
 export ANTHROPIC_API_KEY=
 
 all:
-	go run .
+	go run . run
+
+install:
+	go install .

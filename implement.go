@@ -110,7 +110,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	if err != nil {
 		return err
 	}
-	repo, err := repoFor(item)
+	repo, err := repoFor(item, q.defaultRepo())
 	if err != nil {
 		return err
 	}

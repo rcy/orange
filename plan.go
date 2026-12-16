@@ -102,7 +102,7 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 	if err != nil {
 		return err
 	}
-	repo, err := repoFor(item)
+	repo, err := repoFor(item, q.defaultRepo())
 	if err != nil {
 		return err
 	}

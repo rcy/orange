@@ -1,4 +1,11 @@
-// tick — process every item waiting in 1-plan/, 4-build/ and 8-merge/, then exit.
+// orange — a folder-based work queue for Claude agents.
+//
+//	orange init   create .orange/ (the queue) in the current directory,
+//	              which must be inside a git repository
+//	orange run    process every item waiting in 1-plan/, 4-build/ and
+//	              8-merge/, then exit
+//
+// The queue folders live in .orange/:
 //
 // Folder names say who acts next: CAPITALS are your turn, a double dash
 // (--) is tick's (never put files there), and single-dash lowercase folders
@@ -26,7 +33,8 @@
 //	A--done/          tick: squashed into main; worktree and branch removed
 //
 // Each item is a markdown file whose frontmatter names the target repo, and
-// for the implement stage the test command:
+// for the implement stage the test command. repo: may be left out when
+// .orange/ sits inside the target repo; it defaults to .orange's parent.
 //
 //	---
 //	repo: ~/code/myapp
@@ -38,7 +46,8 @@
 // 6-BUILD-BLOCKED/ with the reason appended. tick exits non-zero if anything
 // failed. Items run one at a time.
 //
-// The queue directory is -dir, else $AGENTS_DIR, else the current directory.
+// orange run's queue directory is -dir, else $AGENTS_DIR, else the nearest .orange/
+// found by walking up from the current directory.
 package main
 
 import (
@@ -53,6 +62,8 @@ import (
 )
 
 type queue struct {
+	root string // the queue directory itself
+
 	// plan stage
 	draft, ready, planning, planned string
 	// implement stage (split is where a split parent waits on its children)
@@ -66,6 +77,7 @@ type queue struct {
 
 func newQueue(dir string) queue {
 	return queue{
+		root:           dir,
 		draft:          filepath.Join(dir, "0-draft"),
 		ready:          filepath.Join(dir, "1-plan"),
 		planning:       filepath.Join(dir, "2--planning"),
@@ -84,15 +96,118 @@ func newQueue(dir string) queue {
 	}
 }
 
-func main() {
-	defaultDir := os.Getenv("AGENTS_DIR")
-	if defaultDir == "" {
-		defaultDir, _ = os.Getwd()
-	}
-	dir := flag.String("dir", defaultDir, "queue directory (default $AGENTS_DIR or current directory)")
-	budget := flag.String("budget", "5", "max USD per implement run (--max-budget-usd)")
-	flag.Parse()
+// queueDirName is the queue directory `orange init` creates.
+const queueDirName = ".orange"
 
+const usage = `usage:
+  orange init   create .orange/ (the work queue) in the current directory,
+                which must be inside a git repository
+  orange run    process the queue, then exit (orange run -h for flags)
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "init":
+		runInit(os.Args[2:])
+	case "run":
+		runQueue(os.Args[2:])
+	case "-h", "-help", "--help", "help":
+		fmt.Print(usage)
+	default:
+		fmt.Fprintf(os.Stderr, "orange: unknown command %q\n\n%s", os.Args[1], usage)
+		os.Exit(2)
+	}
+}
+
+// runInit creates .orange/ and its folders in the current directory. It is
+// safe to re-run: existing folders and edited prompts are left alone.
+func runInit(args []string) {
+	fs := flag.NewFlagSet("orange init", flag.ExitOnError)
+	fs.Parse(args)
+	cwd, err := os.Getwd()
+	if err != nil {
+		fatalf("%v", err)
+	}
+	dir, err := initQueue(cwd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "orange: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("orange: queue ready in %s\n", dir)
+	fmt.Printf("orange: write items in %s, move them to %s, then 'orange run'\n",
+		folder(newQueue(dir).draft), folder(newQueue(dir).ready))
+}
+
+// initQueue creates the queue in parent/.orange and returns its path. parent
+// must be inside a git work tree: that repo is where items without `repo:`
+// get built. .orange/ is added to the repo's local exclude file (never
+// committed) so the queue's churn never shows up in `git status`, which
+// tick's planning tripwire watches.
+func initQueue(parent string) (string, error) {
+	top, err := git(parent, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", fmt.Errorf("%s is not inside a git repository; run 'git init' first", parent)
+	}
+	dir := filepath.Join(parent, queueDirName)
+	if err := newQueue(dir).setup(); err != nil {
+		return "", err
+	}
+	exclude, err := git(parent, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	if err != nil {
+		return "", err
+	}
+	if p, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = p
+	}
+	if p, err := filepath.EvalSymlinks(top); err == nil {
+		top = p
+	}
+	rel, err := filepath.Rel(top, dir)
+	if err != nil {
+		return "", err
+	}
+	if err := ensureLine(exclude, "/"+filepath.ToSlash(rel)+"/"); err != nil {
+		return "", fmt.Errorf("adding %s to %s: %w", rel, exclude, err)
+	}
+	return dir, nil
+}
+
+// findQueue returns the nearest .orange directory at or above dir.
+func findQueue(dir string) (string, bool) {
+	for {
+		p := filepath.Join(dir, queueDirName)
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return p, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+}
+
+func runQueue(args []string) {
+	fs := flag.NewFlagSet("orange run", flag.ExitOnError)
+	dir := fs.String("dir", os.Getenv("AGENTS_DIR"), "queue directory (default $AGENTS_DIR, else the nearest .orange/)")
+	budget := fs.String("budget", "5", "max USD per implement run (--max-budget-usd)")
+	fs.Parse(args)
+
+	if *dir == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			fatalf("%v", err)
+		}
+		found, ok := findQueue(cwd)
+		if !ok {
+			fatalf("no %s found here or in any parent directory; run 'orange init'", queueDirName)
+		}
+		*dir = found
+	}
 	abs, err := filepath.Abs(*dir)
 	if err != nil {
 		fatalf("%v", err)
