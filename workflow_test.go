@@ -5,7 +5,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// fixClock makes # State lines read "2026-12-16 01:34" for the test.
+func fixClock(t *testing.T) string {
+	t.Helper()
+	old := now
+	now = func() time.Time { return time.Date(2026, 12, 16, 1, 34, 0, 0, time.Local) }
+	t.Cleanup(func() { now = old })
+	return "2026-12-16 01:34"
+}
 
 func TestDefaultWorkflowValid(t *testing.T) {
 	if err := defaultWorkflow.validate(); err != nil {
@@ -13,16 +23,24 @@ func TestDefaultWorkflowValid(t *testing.T) {
 	}
 }
 
-func TestEveryFolderHasAState(t *testing.T) {
-	q := newQueue(t.TempDir())
-	for _, dir := range []string{q.draft, q.ready, q.planning, q.planned, q.approved, q.split,
-		q.hacking, q.blocked, q.review, q.accepted, q.mergeBlocked, q.done} {
-		if _, ok := q.stateOf(dir); !ok {
-			t.Errorf("no state for %s", dir)
+func TestItemState(t *testing.T) {
+	q := newTestQueue(t)
+	for _, c := range []struct{ body, want string }{
+		{"no frontmatter\n", "draft"},
+		{"---\nrepo: /x\n---\nbody\n", "draft"},
+		{"---\nstate: plan\n---\nbody\n\n## Plan (x)\n\nstuff\n", "plan"},
+		{"---\nstate: plan\n---\nbody\nstate: build\n", "plan"},
+	} {
+		p := filepath.Join(q.root, "a.md")
+		write(t, p, c.body)
+		if got, err := q.itemState(p); err != nil || got != c.want {
+			t.Errorf("itemState(%q) = %q, %v; want %q", c.body, got, err, c.want)
 		}
 	}
-	if n := len(q.folders()); n != 12 {
-		t.Errorf("got %d folders, want 12", n)
+	p := filepath.Join(q.root, "a.md")
+	write(t, p, "---\nstate: bogus\n---\n")
+	if _, err := q.itemState(p); err == nil || !strings.Contains(err.Error(), "bogus") {
+		t.Errorf("unknown state: got %v", err)
 	}
 }
 
@@ -54,7 +72,7 @@ func TestWorkflowNext(t *testing.T) {
 }
 
 func TestValidateRejects(t *testing.T) {
-	states := []stateDef{{Name: "a", Dir: "a"}, {Name: "b", Dir: "b"}}
+	states := []stateDef{{Name: "a"}, {Name: "b"}}
 	dup := workflow{States: states, Transitions: []transition{{"a", "go", "b"}, {"a", "go", "a"}}}
 	if err := dup.validate(); err == nil {
 		t.Error("duplicate (From, Event): want error")
@@ -63,6 +81,10 @@ func TestValidateRejects(t *testing.T) {
 	if err := unknown.validate(); err == nil {
 		t.Error("unknown To: want error")
 	}
+	dupState := workflow{States: []stateDef{{Name: "a"}, {Name: "a"}}}
+	if err := dupState.validate(); err == nil {
+		t.Error("duplicate state: want error")
+	}
 }
 
 func TestLastRecord(t *testing.T) {
@@ -70,13 +92,18 @@ func TestLastRecord(t *testing.T) {
 		{"text\n\ntx: approve\n\n  \n", "tx", "approve"},
 		{"text\ntx:approve", "tx", "approve"},
 		{"text\n  state: build  \n", "state", "build"},
+		{"text\n\ntx: approve\n\n# State build 2026-12-16 01:34\n", "state", "build"},
 		{"text\ntx: approve\nmore text\n", "", ""},
 		{"just text\n", "", ""},
 		{"", "", ""},
 	} {
-		kind, value, _ := lastRecord(writeItem(t, c.body))
+		p := writeItem(t, c.body)
+		kind, value, _ := lastRecord(p)
 		if kind != c.kind || value != c.value {
 			t.Errorf("lastRecord(%q) = %q, %q; want %q, %q", c.body, kind, value, c.kind, c.value)
+		}
+		if ev, _ := pendingTx(p); (ev != "") != (c.kind == "tx") {
+			t.Errorf("pendingTx(%q) = %q", c.body, ev)
 		}
 	}
 	if _, _, line := lastRecord(writeItem(t, "a\n\ntx: start\n\n")); line != 3 {
@@ -101,86 +128,123 @@ func write(t *testing.T, path, body string) {
 }
 
 func TestAdvance(t *testing.T) {
+	ts := fixClock(t)
 	q := newTestQueue(t)
-	write(t, filepath.Join(q.draft, "1-a.md"), "Do a thing.\n\nstate: draft\ntx: start\n")
+	p := filepath.Join(q.root, "1-a.md")
+	write(t, p, "Do a thing.\n\ntx: start\n")
 	if f := q.advance(); f != 0 {
 		t.Fatalf("failures = %d", f)
 	}
-	moved := filepath.Join(q.ready, "1-a.md")
-	got := readFile(t, moved)
-	if want := "Do a thing.\n\nstate: draft\ntx: start\nstate: plan\n"; got != want {
+	got := readFile(t, p)
+	if want := "---\nstate: plan\n---\nDo a thing.\n\ntx: start\n\n# State plan " + ts + "\n"; got != want {
 		t.Fatalf("content = %q, want %q", got, want)
-	}
-	if _, err := os.Stat(filepath.Join(q.draft, "1-a.md")); !os.IsNotExist(err) {
-		t.Fatal("still in draft")
 	}
 
 	// Running again changes nothing.
 	if f := q.advance(); f != 0 {
 		t.Fatalf("second run failures = %d", f)
 	}
-	if again := readFile(t, moved); again != got {
+	if again := readFile(t, p); again != got {
 		t.Fatalf("second run changed the file: %q", again)
 	}
-	if n := len(mdFiles(q.ready)); n != 1 {
+	if n := len(q.itemsIn("plan")); n != 1 {
 		t.Fatalf("%d items in plan, want 1", n)
+	}
+}
+
+func TestAdvanceSweepsDone(t *testing.T) {
+	q := newTestQueue(t)
+	p := filepath.Join(q.root, "1-a.md")
+	write(t, p, "---\nstate: done\n---\nx\n")
+	if f := q.advance(); f != 0 {
+		t.Fatalf("failures = %d", f)
+	}
+	if _, err := os.Stat(filepath.Join(q.completed, "1-a.md")); err != nil {
+		t.Fatal("done item not moved to completed/")
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Fatal("done item still in the queue")
 	}
 }
 
 func TestAdvanceInvalidEvent(t *testing.T) {
 	q := newTestQueue(t)
-	p := filepath.Join(q.planned, "2-b.md")
-	write(t, p, "Req.\n\n## Plan (x)\n\nplan\n\ntx: aprove\n")
+	p := filepath.Join(q.root, "2-b.md")
+	write(t, p, "---\nstate: plan-review\n---\nReq.\n\n## Plan (x)\n\nplan\n\ntx: aprove\n")
 	if f := q.advance(); f != 1 {
 		t.Fatalf("failures = %d, want 1", f)
 	}
-	if _, err := os.Stat(p); err != nil {
-		t.Fatal("invalid event moved the item")
+	if s, _ := q.itemState(p); s != "plan-review" {
+		t.Fatalf("invalid event changed the state to %q", s)
 	}
 	lines := q.waitingLines()
-	if len(lines) != 1 || !strings.Contains(lines[0], p+":7: 3-PLAN-REVIEW: unknown event \"aprove\" in plan-review; use tx: approve or tx: revise") {
+	if len(lines) != 1 || !strings.Contains(lines[0], p+":10: plan-review: unknown event \"aprove\" in plan-review; use tx: approve or tx: revise") {
 		t.Fatalf("waiting lines = %q", lines)
 	}
 }
 
 func TestFire(t *testing.T) {
+	ts := fixClock(t)
 	q := newTestQueue(t)
-	p := filepath.Join(q.ready, "3-c.md")
-	write(t, p, "Req.\n\nstate: plan")
+	p := filepath.Join(q.root, "3-c.md")
+	write(t, p, "---\nrepo: /x\nstate: plan\n---\nReq.")
 	dest, err := q.fire(p, "start")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dest != filepath.Join(q.planning, "3-c.md") {
-		t.Fatalf("dest = %s", dest)
+	if dest != p {
+		t.Fatalf("dest = %s, want %s", dest, p)
 	}
-	if got := readFile(t, dest); got != "Req.\n\nstate: plan\ntx: start\nstate: planning\n" {
+	if got := readFile(t, dest); got != "---\nrepo: /x\nstate: planning\n---\nReq.\n\ntx: start\n\n# State planning "+ts+"\n" {
 		t.Fatalf("content = %q", got)
 	}
 
-	// A section, then the next event: records follow a blank line.
+	// A section, then the next event.
 	if err := appendSection(dest, "Plan", "the plan"); err != nil {
 		t.Fatal(err)
 	}
-	dest, err = q.fire(dest, "done")
-	if err != nil {
+	if _, err := q.fire(dest, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, dest); !strings.HasSuffix(got, "the plan\n\ntx: done\nstate: plan-review\n") {
+	if got := readFile(t, dest); !strings.HasSuffix(got, "the plan\n\ntx: done\n\n# State plan-review "+ts+"\n") {
 		t.Fatalf("content = %q", got)
 	}
 
-	// Already ends with the tx: line: no second one.
-	write(t, dest, "Req.\n\ntx: approve\n")
-	dest, err = q.fire(dest, "approve")
-	if err != nil {
+	// Already ends with the tx: line (a human's): no second one.
+	write(t, dest, "---\nstate: plan-review\n---\nReq.\n\ntx: approve\n")
+	if _, err := q.fire(dest, "approve"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, dest); got != "Req.\n\ntx: approve\nstate: build\n" {
+	if got := readFile(t, dest); got != "---\nstate: build\n---\nReq.\n\ntx: approve\n\n# State build "+ts+"\n" {
 		t.Fatalf("content = %q", got)
 	}
 
 	if _, err := q.fire(dest, "approve"); err == nil {
 		t.Fatal("approve from build: want error")
+	}
+}
+
+func TestFireToDone(t *testing.T) {
+	ts := fixClock(t)
+	for _, from := range []string{"merge", "split"} {
+		q := newTestQueue(t)
+		p := filepath.Join(q.root, "4-d.md")
+		write(t, p, "---\nstate: "+from+"\n---\nReq.\n")
+		dest, err := q.fire(p, "done")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := filepath.Join(q.completed, "4-d.md"); dest != want {
+			t.Fatalf("%s: dest = %s, want %s", from, dest, want)
+		}
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s: still in the queue", from)
+		}
+		if got := readFile(t, dest); !strings.HasSuffix(got, "tx: done\n\n# State done "+ts+"\n") {
+			t.Fatalf("%s: content = %q", from, got)
+		}
+		if n := len(q.itemsIn("done")); n != 1 {
+			t.Fatalf("%s: %d done items, want 1", from, n)
+		}
 	}
 }

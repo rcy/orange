@@ -21,10 +21,10 @@ const newItemComment = "# write a brief description of work you want done"
 var itemNumber = regexp.MustCompile(`^(\d+)-`)
 
 // nextItemNumber is one more than the highest leading number on any item in
-// any queue folder, or 1 if there are none.
+// the queue or in completed/, or 1 if there are none.
 func (q queue) nextItemNumber() int {
 	max := 0
-	for _, dir := range q.folders() {
+	for _, dir := range q.itemDirs() {
 		for _, p := range mdFiles(dir) {
 			m := itemNumber.FindStringSubmatch(filepath.Base(p))
 			if m == nil {
@@ -124,8 +124,9 @@ func (q queue) claudeSlug(desc string) (string, error) {
 	return s, nil
 }
 
-// newItem writes desc to 0-draft/N-slug.md and returns its path. If slug
-// fails, the slug comes from the description's first line instead.
+// newItem writes desc to .orange/N-slug.md in state draft and returns its
+// path. If slug fails, the slug comes from the description's first line
+// instead.
 func (q queue) newItem(desc string, slug slugger) (string, error) {
 	desc = strings.TrimSpace(desc)
 	if desc == "" {
@@ -142,12 +143,13 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 		fmt.Fprintf(os.Stderr, "couldn't get a slug from claude (%v); using the first line\n", err)
 		s = fallbackSlug(desc)
 	}
-	path := filepath.Join(q.draft, fmt.Sprintf("%d-%s.md", q.nextItemNumber(), s))
+	path := filepath.Join(q.root, fmt.Sprintf("%d-%s.md", q.nextItemNumber(), s))
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.WriteString(desc + "\n\nstate: draft\n"); err != nil {
+	body := string(setFrontmatter([]byte(desc+"\n"), "state", "draft")) + "\n" + stateLine("draft") + "\n"
+	if _, err := f.WriteString(body); err != nil {
 		f.Close()
 		return "", err
 	}

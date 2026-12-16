@@ -109,19 +109,13 @@ func formatSplit(reason string, steps []step) string {
 // itemBase is an item's name without ".md": what parent: and after: refer to.
 func itemBase(name string) string { return strings.TrimSuffix(filepath.Base(name), ".md") }
 
-// folders lists every queue folder that can hold items: one per workflow
-// state, in table order.
-func (q queue) folders() []string {
-	dirs := make([]string, len(q.wf.States))
-	for i, s := range q.wf.States {
-		dirs[i] = q.dirOf(s.Name)
-	}
-	return dirs
-}
+// itemDirs lists the folders that hold items: the queue (in progress) and
+// completed/.
+func (q queue) itemDirs() []string { return []string{q.root, q.completed} }
 
-// findItem returns the path of the item named base in any queue folder.
+// findItem returns the path of the item named base, in progress or completed.
 func (q queue) findItem(base string) (string, bool) {
-	for _, dir := range q.folders() {
+	for _, dir := range q.itemDirs() {
 		p := filepath.Join(dir, base+".md")
 		if _, err := os.Stat(p); err == nil {
 			return p, true
@@ -131,13 +125,13 @@ func (q queue) findItem(base string) (string, bool) {
 }
 
 // waitingOn returns the item this one must wait for (its `after:`), or ""
-// if it can go ahead because that item is in A--done/.
+// if it can go ahead because that item is in completed/.
 func (q queue) waitingOn(path string) string {
 	fm, err := frontmatter(path)
 	if err != nil || fm["after"] == "" {
 		return ""
 	}
-	if _, err := os.Stat(filepath.Join(q.done, fm["after"]+".md")); err == nil {
+	if _, err := os.Stat(filepath.Join(q.completed, fm["after"]+".md")); err == nil {
 		return ""
 	}
 	return fm["after"]
@@ -164,7 +158,7 @@ func (q queue) splitDepth(path string) int {
 // childrenOf returns the paths of all items whose parent: is base.
 func (q queue) childrenOf(base string) []string {
 	var kids []string
-	for _, dir := range q.folders() {
+	for _, dir := range q.itemDirs() {
 		for _, p := range mdFiles(dir) {
 			if fm, err := frontmatter(p); err == nil && fm["parent"] == base {
 				kids = append(kids, p)
@@ -174,13 +168,13 @@ func (q queue) childrenOf(base string) []string {
 	return kids
 }
 
-// splitItem turns an approved split (an item in 4-build/ whose latest
-// planning section is "## Split") into child items in 1-plan/, removes the
-// parent's unused worktree and branch, and moves the parent to 4--split/.
-// The parent itself never changes code. On failure the parent goes to
-// 6-BUILD-BLOCKED/ with a note.
-func (q queue) splitItem(name string) (err error) {
-	item := filepath.Join(q.approved, name)
+// splitItem turns an approved split (an item in state build whose latest
+// planning section is "## Split") into child items in state plan, removes
+// the parent's unused worktree and branch, and moves the parent to state
+// split. The parent itself never changes code. On failure the parent goes
+// to build-blocked with a note.
+func (q queue) splitItem(item string) (err error) {
+	name := filepath.Base(item)
 	defer func() {
 		if err == nil {
 			return
@@ -232,7 +226,7 @@ func (q queue) splitItem(name string) (err error) {
 		if i > 0 {
 			fmt.Fprintf(&b, "after: %s\n", children[i-1])
 		}
-		b.WriteString("---\n")
+		b.WriteString("state: plan\n---\n")
 		fmt.Fprintf(&b, "%s\n\n## Context\n\nThis is step %d of %d of a larger job, `%s`. Earlier steps are already merged into the code you are looking at; later steps come after this one, so leave their work to them.\n\nThe whole job:\n\n%s\n\nAll steps:\n\n",
 			strings.TrimSpace(s.Request), i+1, len(steps), parent, quote(request))
 		for j, t := range steps {
@@ -242,8 +236,8 @@ func (q queue) splitItem(name string) (err error) {
 			}
 			fmt.Fprintf(&b, "%d. %s%s\n", j+1, t.Title, marker)
 		}
-		b.WriteString("\nstate: plan\n")
-		if err := os.WriteFile(filepath.Join(q.ready, children[i]+".md"), []byte(b.String()), 0o644); err != nil {
+		b.WriteString("\n" + stateLine("plan") + "\n")
+		if err := os.WriteFile(filepath.Join(q.root, children[i]+".md"), []byte(b.String()), 0o644); err != nil {
 			return err
 		}
 	}
@@ -272,7 +266,7 @@ func (q queue) splitItem(name string) (err error) {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d steps, created in `%s`. Each is planned only after the one before it is merged.\n\n", len(steps), folder(q.ready))
+	fmt.Fprintf(&b, "%d steps, created in `%s/`. Each is planned only after the one before it is merged.\n\n", len(steps), queueDirName)
 	for i, c := range children {
 		fmt.Fprintf(&b, "%d. `%s`\n", i+1, c)
 	}
@@ -290,7 +284,7 @@ func (q queue) splitItem(name string) (err error) {
 }
 
 // itemRequest returns the item's body before its first "## " heading,
-// without the frontmatter or tx:/state: records: the original request.
+// without the frontmatter or tx:/# State records: the original request.
 func itemRequest(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -327,19 +321,19 @@ func quote(text string) string {
 
 var squashedLine = regexp.MustCompile("as `([0-9a-f]{4,})`: (.*)$")
 
-// finishParent moves a parent in 4--split/ whose children are all in
-// A--done/ there too (event done), with a summary of what landed. Problems
-// are warnings, not failures: the parent just waits.
+// finishParent moves a parent in state split whose children are all in
+// completed/ there too (event done), with a summary of what landed.
+// Problems are warnings, not failures: the parent just waits.
 func (q queue) finishParent(path string) error {
 	name := filepath.Base(path)
 	kids := q.childrenOf(itemBase(name))
 	if len(kids) == 0 {
-		fmt.Fprintf(os.Stderr, "WARNING %s is in %s but has no children\n", name, folder(q.split))
+		fmt.Fprintf(os.Stderr, "WARNING %s is in state split but has no children\n", name)
 		return nil
 	}
 	var b strings.Builder
 	for _, k := range kids {
-		if filepath.Dir(k) != q.done {
+		if filepath.Dir(k) != q.completed {
 			return nil
 		}
 		line := "- `" + itemBase(k) + "`"
@@ -365,12 +359,15 @@ func (q queue) finishParent(path string) error {
 	return nil
 }
 
-// stuckChild returns the first child of a split parent that's waiting in a
-// blocked folder, and that folder, or "", "" if none is.
+// stuckChild returns the first child of a split parent that's in a blocked
+// state, and that state, or "", "" if none is.
 func (q queue) stuckChild(parentPath string) (string, string) {
 	for _, k := range q.childrenOf(itemBase(parentPath)) {
-		if d := filepath.Dir(k); d == q.blocked || d == q.mergeBlocked {
-			return itemBase(k), folder(d)
+		if filepath.Dir(k) == q.completed {
+			continue
+		}
+		if s, err := q.itemState(k); err == nil && (s == "build-blocked" || s == "merge-blocked") {
+			return itemBase(k), s
 		}
 	}
 	return "", ""

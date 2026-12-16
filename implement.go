@@ -66,11 +66,11 @@ type implementResult struct {
 }
 
 // implementItem implements one claimed item in its own worktree. On success
-// it commits on the item's branch and moves the item to 7-BUILD-REVIEW. If the
+// it commits on the item's branch and moves the item to build-review. If the
 // agent reports it is blocked, or anything fails, it appends a "Blocked"
-// section and moves the item to 6-BUILD-BLOCKED, returning an error.
-func (q queue) implementItem(name, prompt, budget string) (err error) {
-	item := filepath.Join(q.hacking, name)
+// section and moves the item to build-blocked, returning an error.
+func (q queue) implementItem(item, prompt, budget string) (err error) {
+	name := filepath.Base(item)
 	var (
 		logPath, wt, branch, slug string
 		blockedBody               string // set when the agent reports blocked, or on a merge conflict

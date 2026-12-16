@@ -45,10 +45,10 @@ func TestNextItemNumber(t *testing.T) {
 	if n := q.nextItemNumber(); n != 1 {
 		t.Fatalf("empty queue: got %d, want 1", n)
 	}
-	touch(t, filepath.Join(q.draft, "1-a.md"))
-	touch(t, filepath.Join(q.done, "7-b.md"))
-	touch(t, filepath.Join(q.ready, "3-2-c.md"))
-	touch(t, filepath.Join(q.draft, "foo.md"))
+	touch(t, filepath.Join(q.root, "1-a.md"))
+	touch(t, filepath.Join(q.completed, "7-b.md"))
+	touch(t, filepath.Join(q.root, "3-2-c.md"))
+	touch(t, filepath.Join(q.root, "foo.md"))
 	if n := q.nextItemNumber(); n != 8 {
 		t.Fatalf("got %d, want 8", n)
 	}
@@ -83,6 +83,7 @@ func TestFallbackSlug(t *testing.T) {
 }
 
 func TestNewItem(t *testing.T) {
+	ts := fixClock(t)
 	q := newTestQueue(t)
 	fake := func(string) (string, error) { return "Fix Login!", nil }
 
@@ -90,22 +91,26 @@ func TestNewItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(q.draft, "1-fix-login.md"); p1 != want {
+	if want := filepath.Join(q.root, "1-fix-login.md"); p1 != want {
 		t.Fatalf("got %s, want %s", p1, want)
 	}
 	data, err := os.ReadFile(p1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "Fix the login page\n\nIt is broken.\n\nstate: draft\n" {
+	if string(data) != "---\nstate: draft\n---\nFix the login page\n\nIt is broken.\n\n# State draft "+ts+"\n" {
 		t.Fatalf("content = %q", data)
 	}
 
-	p2, err := q.newItem("Another thing", fake)
+	// The description's own frontmatter gets state: merged in.
+	p2, err := q.newItem("---\nrepo: ~/app\n---\nAnother thing", fake)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(q.draft, "2-fix-login.md"); p2 != want {
+	if got := readFile(t, p2); got != "---\nrepo: ~/app\nstate: draft\n---\nAnother thing\n\n# State draft "+ts+"\n" {
+		t.Fatalf("content = %q", got)
+	}
+	if want := filepath.Join(q.root, "2-fix-login.md"); p2 != want {
 		t.Fatalf("got %s, want %s", p2, want)
 	}
 
@@ -114,14 +119,14 @@ func TestNewItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(q.draft, "3-add-dark-mode.md"); p3 != want {
+	if want := filepath.Join(q.root, "3-add-dark-mode.md"); p3 != want {
 		t.Fatalf("got %s, want %s", p3, want)
 	}
 
 	if _, err := q.newItem("  \n", fake); err == nil {
 		t.Fatal("empty description: want error")
 	}
-	if n := len(mdFiles(q.draft)); n != 3 {
+	if n := len(q.itemsIn("draft")); n != 3 {
 		t.Fatalf("got %d files in draft, want 3", n)
 	}
 }

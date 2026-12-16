@@ -13,8 +13,8 @@ const defaultBase = "main"
 // commitItem lands an accepted item on the base branch (main, or `base:` from
 // the frontmatter) as a single squashed commit with a clean message, then
 // removes the item's worktree and deletes its branch. On success the item
-// moves to A--done/. If it can't go ahead safely, it gets a note and moves to
-// 9-MERGE-BLOCKED/. No agent is involved.
+// becomes done and moves to completed/. If it can't go ahead safely, it gets
+// a note and moves to merge-blocked. No agent is involved.
 //
 // Steps:
 //  1. Merge the base into the branch, in the worktree (the same sync the
@@ -28,8 +28,8 @@ const defaultBase = "main"
 //  4. Remove the worktree; delete the branch once main's tree is verified
 //     to match it (a squash leaves the branch "unmerged" as far as git -d
 //     knows, so this uses -D only after that check).
-func (q queue) commitItem(name string) (err error) {
-	item := filepath.Join(q.accepted, name)
+func (q queue) commitItem(item string) (err error) {
+	name := filepath.Base(item)
 	var (
 		blockedHeading = "Blocked"
 		blockedBody    string

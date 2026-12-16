@@ -7,27 +7,31 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
-// The queue's workflow is a state machine. Each state is a folder; an item
-// moves from one state to the next only through a named event, and every
-// move is recorded at the end of the item as two lines:
+// The queue's workflow is a state machine. An item's state is the `state:`
+// key in its frontmatter; items in progress live directly in .orange/, and
+// finished ones (state done) in .orange/completed/. An item moves from one
+// state to the next only through a named event, and every move is recorded
+// at the end of the item as a pair:
 //
 //	tx: approve
-//	state: build
+//
+//	# State build 2026-12-16 01:34
 //
 // You fire an event by adding "tx: <event>" as the item's last non-blank
-// line; `orange run` applies it. tick fires its own events (claiming,
-// finishing, failing) the same way. The trailing "state:" line means a run
-// never fires the same transition twice.
+// line; `orange run` applies it: it sets state: in the frontmatter and
+// appends the "# State" line, so the tx: line is no longer last and never
+// fires twice. tick fires its own events (claiming, finishing, failing) the
+// same way. The tx:/# State pairs are the item's history.
 //
 // The table is plain data so it could later be loaded from a file (YAML or
 // the like); for now it is defaultWorkflow.
 
 // stateDef is one state of the workflow.
 type stateDef struct {
-	Name  string // what tx:/state: lines and the transition table use
-	Dir   string // the queue folder holding items in this state
+	Name  string // what state:, # State lines and the transition table use
 	Owner string // who fires the events that leave it: "human" or "tick" ("" for a final state)
 	Hint  string // for states waiting on a human: what to do (they're listed as waiting for you)
 }
@@ -42,20 +46,23 @@ type workflow struct {
 	Transitions []transition
 }
 
+// finalState is the state whose items move to completed/.
+const finalState = "done"
+
 var defaultWorkflow = workflow{
 	States: []stateDef{
-		{Name: "draft", Dir: "0-draft", Owner: "human"},
-		{Name: "plan", Dir: "1-plan", Owner: "tick"},
-		{Name: "planning", Dir: "2--planning", Owner: "tick"},
-		{Name: "plan-review", Dir: "3-PLAN-REVIEW", Owner: "human", Hint: "review the plan"},
-		{Name: "build", Dir: "4-build", Owner: "tick"},
-		{Name: "split", Dir: "4--split", Owner: "tick"},
-		{Name: "building", Dir: "5--building", Owner: "tick"},
-		{Name: "build-blocked", Dir: "6-BUILD-BLOCKED", Owner: "human", Hint: "answer the questions"},
-		{Name: "build-review", Dir: "7-BUILD-REVIEW", Owner: "human", Hint: "review the branch"},
-		{Name: "merge", Dir: "8-merge", Owner: "tick"},
-		{Name: "merge-blocked", Dir: "9-MERGE-BLOCKED", Owner: "human", Hint: "fix the merge"},
-		{Name: "done", Dir: "A--done"},
+		{Name: "draft", Owner: "human"},
+		{Name: "plan", Owner: "tick"},
+		{Name: "planning", Owner: "tick"},
+		{Name: "plan-review", Owner: "human", Hint: "review the plan"},
+		{Name: "build", Owner: "tick"},
+		{Name: "split", Owner: "tick"},
+		{Name: "building", Owner: "tick"},
+		{Name: "build-blocked", Owner: "human", Hint: "answer the questions"},
+		{Name: "build-review", Owner: "human", Hint: "review the branch"},
+		{Name: "merge", Owner: "tick"},
+		{Name: "merge-blocked", Owner: "human", Hint: "fix the merge"},
+		{Name: finalState},
 	},
 	Transitions: []transition{
 		{"draft", "start", "plan"},
@@ -78,6 +85,12 @@ var defaultWorkflow = workflow{
 		{"split", "done", "done"},
 	},
 }
+
+// now is the clock for # State lines; tests replace it.
+var now = time.Now
+
+// stamp is the time format of # State lines and ## sections.
+const stamp = "2006-01-02 15:04"
 
 // state returns the named state.
 func (w workflow) state(name string) (stateDef, bool) {
@@ -127,22 +140,19 @@ func (w workflow) eventsHint(from string) string {
 
 var eventName = regexp.MustCompile(`^\S+$`)
 
-// validate checks the table: state names and folders are unique, every
-// transition joins known states, and no (From, Event) pair appears twice.
+// validate checks the table: state names are unique, every transition joins
+// known states, and no (From, Event) pair appears twice.
 func (w workflow) validate() error {
 	var errs []error
-	names, dirs := map[string]bool{}, map[string]bool{}
+	names := map[string]bool{}
 	for _, s := range w.States {
-		if s.Name == "" || s.Dir == "" {
-			errs = append(errs, fmt.Errorf("state %q has no name or no folder", s.Name))
+		if s.Name == "" {
+			errs = append(errs, errors.New("a state has no name"))
 		}
 		if names[s.Name] {
 			errs = append(errs, fmt.Errorf("duplicate state %q", s.Name))
 		}
-		if dirs[s.Dir] {
-			errs = append(errs, fmt.Errorf("duplicate folder %q", s.Dir))
-		}
-		names[s.Name], dirs[s.Dir] = true, true
+		names[s.Name] = true
 	}
 	seen := map[[2]string]bool{}
 	for _, t := range w.Transitions {
@@ -164,39 +174,58 @@ func (w workflow) validate() error {
 	return errors.Join(errs...)
 }
 
-// dirOf returns the queue folder for a state.
-func (q queue) dirOf(state string) string {
-	s, ok := q.wf.state(state)
-	if !ok {
-		panic("unknown workflow state " + state)
+// itemState returns the item's state: its frontmatter `state:`, or "draft"
+// when there is none (a hand-written file). An unknown value is an error.
+func (q queue) itemState(path string) (string, error) {
+	fm, err := frontmatter(path)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Join(q.root, s.Dir)
+	s := fm["state"]
+	if s == "" {
+		return "draft", nil
+	}
+	if _, ok := q.wf.state(s); !ok {
+		return "", fmt.Errorf("unknown state %q", s)
+	}
+	return s, nil
 }
 
-// stateOf returns the state whose folder is dir.
-func (q queue) stateOf(dir string) (string, bool) {
-	for _, s := range q.wf.States {
-		if filepath.Join(q.root, s.Dir) == filepath.Clean(dir) {
-			return s.Name, true
+// items returns the items in progress: every *.md directly in the queue.
+func (q queue) items() []string { return mdFiles(q.root) }
+
+// itemsIn returns the items in state; for the final state, those in
+// completed/.
+func (q queue) itemsIn(state string) []string {
+	if state == finalState {
+		return mdFiles(q.completed)
+	}
+	var out []string
+	for _, p := range q.items() {
+		if s, err := q.itemState(p); err == nil && s == state {
+			out = append(out, p)
 		}
 	}
-	return "", false
+	return out
 }
 
-var recordLine = regexp.MustCompile(`^(tx|state):\s*(\S+)\s*$`)
+var (
+	recordLine = regexp.MustCompile(`^(tx|state):\s*(\S+)\s*$`)
+	stateMark  = regexp.MustCompile(`^# State (\S+)(?:\s|$)`)
+)
 
-// isRecord reports whether line is a "tx:" or "state:" record.
-func isRecord(line string) bool { return recordLine.MatchString(strings.TrimSpace(line)) }
+// isRecord reports whether line is a "tx:" record, a "# State" line, or a
+// legacy "state:" record (written before states moved to the frontmatter).
+func isRecord(line string) bool {
+	l := strings.TrimSpace(line)
+	return recordLine.MatchString(l) || stateMark.MatchString(l)
+}
 
-// lastRecord returns the item's last non-blank line as a record: kind is
-// "tx" or "state", line its 1-based line number. kind is "" if that line
-// isn't a record.
-func lastRecord(path string) (kind, value string, line int) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", 0
-	}
-	lines := strings.Split(string(data), "\n")
+// lastRecordIn returns the last non-blank line of data as a record: kind is
+// "tx" or "state" (a "# State" line or a legacy "state:" one), line its
+// 1-based line number. kind is "" if that line isn't a record.
+func lastRecordIn(data string) (kind, value string, line int) {
+	lines := strings.Split(data, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := strings.TrimSpace(lines[i])
 		if l == "" {
@@ -205,9 +234,21 @@ func lastRecord(path string) (kind, value string, line int) {
 		if m := recordLine.FindStringSubmatch(l); m != nil {
 			return m[1], m[2], i + 1
 		}
+		if m := stateMark.FindStringSubmatch(l); m != nil {
+			return "state", m[1], i + 1
+		}
 		return "", "", 0
 	}
 	return "", "", 0
+}
+
+// lastRecord is lastRecordIn for the item at path.
+func lastRecord(path string) (kind, value string, line int) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", 0
+	}
+	return lastRecordIn(string(data))
 }
 
 // pendingTx returns the event of an item's trailing "tx:" line, or "".
@@ -218,83 +259,100 @@ func pendingTx(path string) (string, int) {
 	return "", 0
 }
 
-// appendRecord appends record lines to the item in one write. They follow
-// a blank line, unless the item already ends with a record.
-func appendRecord(path string, lines ...string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	prefix := ""
-	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
-		prefix = "\n"
-	}
-	if kind, _, _ := lastRecord(path); kind == "" && len(data) > 0 && !strings.HasSuffix(string(data), "\n\n") {
-		prefix += "\n"
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(prefix + strings.Join(lines, "\n") + "\n")
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
+// stateLine is the "# State" line recording a move to state.
+func stateLine(state string) string {
+	return "# State " + state + " " + now().Format(stamp)
 }
 
-// fire applies event to the item at path: it records "tx: event" (unless
-// the item already ends with it) and "state: <to>", then moves the item to
-// the new state's folder, returning its new path. The item's folder is its
-// current state. Writing before moving means a failed move can't fire the
-// event again: the item's last line is then "state:", not "tx:".
+// transitionBody returns data after event moves it to state to: state: set
+// in the frontmatter, then "tx: event" (unless data already ends with it)
+// and a "# State" line appended, each after a blank line.
+func transitionBody(data []byte, to, event string) []byte {
+	data = setFrontmatter(data, "state", to)
+	kind, value, _ := lastRecordIn(string(data))
+	s := strings.TrimRight(string(data), " \t\r\n")
+	if kind != "tx" || value != event {
+		s += "\n\ntx: " + event
+	}
+	return []byte(s + "\n\n" + stateLine(to) + "\n")
+}
+
+// fire applies event to the item at path, in its current (frontmatter)
+// state: one atomic rewrite sets the new state and records the move. An
+// item reaching the final state then moves to completed/; fire returns the
+// item's path afterwards. Because the rewrite is atomic, the file either
+// still ends in the tx: line with the old state, or has the new state and
+// its "# State" line, so an event can't fire twice. A failed move to
+// completed/ leaves a done item in the queue; advance sweeps it later.
 func (q queue) fire(path, event string) (string, error) {
-	from, ok := q.stateOf(filepath.Dir(path))
-	if !ok {
-		return path, fmt.Errorf("%s is not in a queue folder", path)
+	from, err := q.itemState(path)
+	if err != nil {
+		return path, err
 	}
 	to, ok := q.wf.next(from, event)
 	if !ok {
 		return path, fmt.Errorf("unknown event %q in %s; use %s", event, from, q.wf.eventsHint(from))
 	}
-	var lines []string
-	if kind, value, _ := lastRecord(path); kind != "tx" || value != event {
-		lines = append(lines, "tx: "+event)
-	}
-	lines = append(lines, "state: "+to)
-	if err := appendRecord(path, lines...); err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return path, err
 	}
-	dest := filepath.Join(q.dirOf(to), filepath.Base(path))
+	if err := writeAtomic(path, transitionBody(data, to, event)); err != nil {
+		return path, err
+	}
+	if to == finalState {
+		return q.complete(path)
+	}
+	return path, nil
+}
+
+// complete moves a done item into completed/, refusing to overwrite.
+func (q queue) complete(path string) (string, error) {
+	dest := filepath.Join(q.completed, filepath.Base(path))
+	if filepath.Clean(path) == dest {
+		return path, nil
+	}
+	if _, err := os.Stat(dest); err == nil {
+		return path, fmt.Errorf("can't move to %s: it already exists", dest)
+	}
 	if err := os.Rename(path, dest); err != nil {
 		return path, err
 	}
 	return dest, nil
 }
 
-// advance applies every pending "tx:" line in the queue, and returns how
-// many could not be applied.
+// advance applies every pending "tx:" line in the queue, moves any done
+// item still in the queue to completed/, and returns how many could not be
+// handled.
 func (q queue) advance() (failures int) {
 	type pending struct{ path, event string }
 	var all []pending
-	for _, s := range q.wf.States {
-		for _, p := range mdFiles(q.dirOf(s.Name)) {
-			if ev, _ := pendingTx(p); ev != "" {
-				all = append(all, pending{p, ev})
-			}
+	for _, p := range q.items() {
+		if ev, _ := pendingTx(p); ev != "" {
+			all = append(all, pending{p, ev})
 		}
 	}
 	for _, p := range all {
 		name := filepath.Base(p.path)
-		from, _ := q.stateOf(filepath.Dir(p.path))
+		from, _ := q.itemState(p.path)
 		dest, err := q.fire(p.path, p.event)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ERROR %s: %v\n", name, err)
 			failures++
 			continue
 		}
-		to, _ := q.stateOf(filepath.Dir(dest))
+		to, _ := q.itemState(dest)
 		fmt.Printf("moved %s: %s --%s--> %s\n", name, from, p.event, to)
+	}
+	// A done item left behind by a failed move.
+	for _, p := range q.items() {
+		if s, err := q.itemState(p); err != nil || s != finalState {
+			continue
+		}
+		if _, err := q.complete(p); err != nil {
+			fmt.Fprintf(os.Stderr, "ERROR %s: %v\n", filepath.Base(p), err)
+			failures++
+		}
 	}
 	return failures
 }

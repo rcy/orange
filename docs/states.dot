@@ -1,12 +1,15 @@
-// Orange queue: folders are states, events move items between them.
+// Orange queue: an item's state is `state:` in its frontmatter; events move
+// items between states. Items in progress live in .orange/; done items move
+// to .orange/completed/.
 // Edge labels are event names (the "tx: <event>" line recorded in the item);
 // the table itself is defaultWorkflow in workflow.go.
 // Render: dot -Tsvg states.dot -o states.svg
 //
-// Node style  = who owns the folder:
-//   CAPITALS (red, bold)    waiting for me (tick's "waiting for you" list)
-//   x-name   (blue)         tick's inbox: it picks work up from here
-//   x--name  (gray, dashed) tick-owned, work in progress
+// Node style  = who owns the state:
+//   red, bold        human: waiting for me (the "waiting for you" list,
+//                    "— your turn" in orange status)
+//   blue             tick's inbox: it picks work up from here
+//   gray, dashed     tick-owned, work in progress
 // Edge style  = who fires the event:
 //   solid black  tick
 //   bold green   me (add "tx: <event>" at the end of the item)
@@ -15,19 +18,19 @@ digraph orange {
   node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11];
   edge [fontname="Helvetica", fontsize=9];
 
-  // folders
-  draft        [label="0-draft\n(my scratch)",              fillcolor="#eeeeee"];
-  plan         [label="1-plan\n\"plan this\"",              fillcolor="#cfe2ff"];
-  planning     [label="2--planning\nagent planning",        fillcolor="#f3f3f3", style="rounded,filled,dashed"];
-  planReview   [label="3-PLAN-REVIEW",                      fillcolor="#ffd6d6", penwidth=2];
-  build        [label="4-build\n\"build this\"",            fillcolor="#cfe2ff"];
-  split        [label="4--split\nparent waits on steps",    fillcolor="#f3f3f3", style="rounded,filled,dashed"];
-  building     [label="5--building\nagent implementing",    fillcolor="#f3f3f3", style="rounded,filled,dashed"];
-  buildBlocked [label="6-BUILD-BLOCKED",                    fillcolor="#ffd6d6", penwidth=2];
-  buildReview  [label="7-BUILD-REVIEW",                     fillcolor="#ffd6d6", penwidth=2];
-  merge        [label="8-merge\n\"merge this\"",            fillcolor="#cfe2ff"];
-  mergeBlocked [label="9-MERGE-BLOCKED",                    fillcolor="#ffd6d6", penwidth=2];
-  done         [label="A--done\nsquashed into main",        fillcolor="#d4edda", style="rounded,filled,dashed"];
+  // states
+  draft        [label="draft\n(my scratch)",                fillcolor="#eeeeee"];
+  plan         [label="plan\n\"plan this\"",                fillcolor="#cfe2ff"];
+  planning     [label="planning\nagent planning",           fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  planReview   [label="plan-review",                        fillcolor="#ffd6d6", penwidth=2];
+  build        [label="build\n\"build this\"",              fillcolor="#cfe2ff"];
+  split        [label="split\nparent waits on steps",       fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  building     [label="building\nagent implementing",       fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  buildBlocked [label="build-blocked",                      fillcolor="#ffd6d6", penwidth=2];
+  buildReview  [label="build-review",                       fillcolor="#ffd6d6", penwidth=2];
+  merge        [label="merge\n\"merge this\"",              fillcolor="#cfe2ff"];
+  mergeBlocked [label="merge-blocked",                      fillcolor="#ffd6d6", penwidth=2];
+  done         [label="done\nsquashed into main\n(completed/)", fillcolor="#d4edda", style="rounded,filled,dashed"];
 
   // my events
   edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
@@ -51,7 +54,7 @@ digraph orange {
   building     -> buildBlocked [label="blocked\n(questions / failed /\nmerge conflict)", style=dashed];
   merge        -> done        [label="done\n(sync, test, squash,\nclean up)"];
   merge        -> mergeBlocked [label="blocked\n(unsafe / conflict /\ntests fail)", style=dashed];
-  split        -> done        [label="done\n(all children\nin A--done)"];
+  split        -> done        [label="done\n(all children\ncompleted)"];
 
   // a split spawns child items (not an event: new files, state: plan)
   edge [color="#1565c0", fontcolor="#1565c0", style=dotted, penwidth=1.5];

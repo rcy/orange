@@ -31,6 +31,44 @@ func frontmatter(path string) (map[string]string, error) {
 	return fm, s.Err()
 }
 
+// setFrontmatter returns data with key set to value in its frontmatter: the
+// key's line is replaced, or added before the closing ---. Without a
+// frontmatter block, one holding just the key is prepended.
+func setFrontmatter(data []byte, key, value string) []byte {
+	entry := key + ": " + value + "\n"
+	lines := strings.SplitAfter(string(data), "\n")
+	if len(lines) > 0 && strings.TrimRight(lines[0], "\r\n") == "---" {
+		for j := 1; j < len(lines); j++ {
+			if strings.TrimRight(lines[j], "\r\n") != "---" {
+				continue
+			}
+			for i := 1; i < j; i++ {
+				if k, _, ok := strings.Cut(lines[i], ":"); ok && strings.TrimSpace(k) == key {
+					lines[i] = entry
+					return []byte(strings.Join(lines, ""))
+				}
+			}
+			out := append(append(append([]string{}, lines[:j]...), entry), lines[j:]...)
+			return []byte(strings.Join(out, ""))
+		}
+	}
+	return []byte("---\n" + entry + "---\n" + string(data))
+}
+
+// writeAtomic replaces path with data through a temporary file in the same
+// folder (".<name>.tmp", which mdFiles never lists) and a rename.
+func writeAtomic(path string, data []byte) error {
+	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp")
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // repoFor returns the `repo:` value from the item's frontmatter, with ~
 // expanded, or fallback when there is none.
 func repoFor(path, fallback string) (string, error) {
@@ -73,7 +111,7 @@ func appendSection(path, heading, body string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "\n\n## %s (%s)\n\n%s\n", heading, time.Now().Format("2006-01-02 15:04"), strings.TrimSpace(body))
+	_, err = fmt.Fprintf(f, "\n\n## %s (%s)\n\n%s\n", heading, time.Now().Format(stamp),strings.TrimSpace(body))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}

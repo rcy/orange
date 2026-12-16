@@ -1,69 +1,66 @@
-// orange — a folder-based work queue for Claude agents.
+// orange — a work queue for Claude agents.
 //
 //	orange status show the queue (the default when no command is given):
-//	              drafts, in-flight work, the number of completed items and
-//	              the last 5, and the items waiting for you
+//	              items by state, the number of completed items and the
+//	              last 5, and the items waiting for you
 //	orange init   create .orange/ (the queue) in the current directory,
 //	              which must be inside a git repository
 //	orange new    open $EDITOR for a description of the work, then save it
-//	              as 0-draft/N-slug.md (N is the next item number; Claude
+//	              as .orange/N-slug.md (N is the next item number; Claude
 //	              names the slug)
 //	orange run    apply the events you added (tx: lines), then process every
-//	              item waiting in 1-plan/, 4-build/ and 8-merge/, then exit
+//	              item in states plan, build, merge and split, then exit
 //
-// The queue is a state machine (see workflow.go). Each state is a folder in
-// .orange/, and an item moves between states only through an event. Both
-// are recorded at the end of the item:
+// Work in progress lives directly in .orange/, one markdown file per item;
+// finished items move to .orange/completed/. The queue is a state machine
+// (see workflow.go): an item's state is `state:` in its frontmatter, and it
+// moves between states only through an event. Each move is recorded at the
+// end of the item:
 //
 //	tx: approve
-//	state: build
+//
+//	# State build 2026-12-16 01:34
 //
 // To move an item, add "tx: <event>" as its last line; the next 'orange run'
-// looks up the event in the item's current state, appends "state: <new>",
-// and moves the file. tick records its own moves the same way, so each item
-// keeps its history. Moving a file by hand still works (the folder is the
-// item's state), but leaves no record.
+// looks up the event in the item's current state, sets the new state in the
+// frontmatter and appends the "# State" line. tick records its own moves the
+// same way, so each item keeps its history. Editing state: by hand still
+// works, but leaves no record.
 //
-// Folder names say who acts next: CAPITALS are your turn, a double dash
-// (--) is tick's, and single-dash lowercase folders are tick's inbox.
+// The states (yours are the ones tick waits on):
 //
-// Plan stage:
+//	draft          you write it; tx: start sends it to plan
+//	plan           tick claims it (start)
+//	planning       tick: Claude is planning it in the item's worktree;
+//	               done (to review) or fail (back to plan)
+//	plan-review    your turn: tx: approve, or add ## Feedback and tx: revise
+//	build          tick claims a plan (start), or splits a split (split)
+//	split          tick: an approved split waits here until its steps land
+//	building       tick: Claude is implementing it in the worktree;
+//	               done (to review) or blocked
+//	build-blocked  your turn: questions, a failed run, or a merge conflict;
+//	               tx: retry
+//	build-review   your turn: implemented and committed on the item's
+//	               branch; tx: approve to merge, or tx: revise
+//	merge          tick lands it on main (no agent): done, or blocked
+//	merge-blocked  your turn: the merge couldn't go ahead safely; tx: retry
+//	done           squashed into main; worktree and branch removed; the
+//	               item is in completed/
 //
-//	0-draft/          you write here; tx: start sends it to 1-plan/
-//	1-plan/           tick claims it (start)
-//	2--planning/      tick: Claude is planning it in the item's worktree;
-//	                  done (to review) or fail (back to 1-plan/)
-//	3-PLAN-REVIEW/    your turn: tx: approve, or add ## Feedback and tx: revise
-//
-// Build stage:
-//
-//	4-build/          tick claims a plan (start), or splits a split (split)
-//	4--split/         tick: an approved split waits here until its steps land
-//	5--building/      tick: Claude is implementing it in the worktree;
-//	                  done (to review) or blocked
-//	6-BUILD-BLOCKED/  your turn: questions, a failed run, or a merge conflict;
-//	                  tx: retry
-//	7-BUILD-REVIEW/   your turn: implemented and committed on the item's
-//	                  branch; tx: approve to merge, or tx: revise
-//
-// Merge stage (no agent):
-//
-//	8-merge/          tick lands it on main: done, or blocked
-//	9-MERGE-BLOCKED/  your turn: the merge couldn't go ahead safely; tx: retry
-//	A--done/          tick: squashed into main; worktree and branch removed
-//
-// Each item is a markdown file whose frontmatter names the target repo, and
-// for the implement stage the test command. repo: may be left out when
-// .orange/ sits inside the target repo; it defaults to .orange's parent.
+// Each item is a markdown file whose frontmatter holds its state, names the
+// target repo, and for the implement stage the test command. repo: may be
+// left out when .orange/ sits inside the target repo; it defaults to
+// .orange's parent.
 //
 //	---
 //	repo: ~/code/myapp
 //	test: go test ./...
+//	state: draft
 //	---
 //	Add a dark mode toggle to the settings page...
 //
-// A failed plan goes back to 1-plan/. A failed implementation goes to
-// 6-BUILD-BLOCKED/ with the reason appended. tick exits non-zero if anything
+// A failed plan goes back to plan. A failed implementation goes to
+// build-blocked with the reason appended. tick exits non-zero if anything
 // failed. Items run one at a time.
 //
 // orange run's queue directory is -dir, else $AGENTS_DIR, else the nearest .orange/
@@ -82,42 +79,24 @@ import (
 )
 
 type queue struct {
-	root string // the queue directory itself
-
-	// plan stage
-	draft, ready, planning, planned string
-	// implement stage (split is where a split parent waits on its children)
-	approved, split, hacking, blocked, review string
-	// merge stage
-	accepted, mergeBlocked, done string
+	root      string // the queue directory itself: items in progress
+	completed string // finished items (state done)
 
 	logDir                         string
 	planPromptFile, implPromptFile string
 
-	wf workflow // the states (folders) and the events that move items between them
+	wf workflow // the states and the events that move items between them
 }
 
 func newQueue(dir string) queue {
-	q := queue{
+	return queue{
 		root:           dir,
+		completed:      filepath.Join(dir, "completed"),
 		wf:             defaultWorkflow,
 		logDir:         filepath.Join(dir, "logs"),
 		planPromptFile: filepath.Join(dir, "prompts", "plan.md"),
 		implPromptFile: filepath.Join(dir, "prompts", "implement.md"),
 	}
-	q.draft = q.dirOf("draft")
-	q.ready = q.dirOf("plan")
-	q.planning = q.dirOf("planning")
-	q.planned = q.dirOf("plan-review")
-	q.approved = q.dirOf("build")
-	q.split = q.dirOf("split")
-	q.hacking = q.dirOf("building")
-	q.blocked = q.dirOf("build-blocked")
-	q.review = q.dirOf("build-review")
-	q.accepted = q.dirOf("merge")
-	q.mergeBlocked = q.dirOf("merge-blocked")
-	q.done = q.dirOf("done")
-	return q
 }
 
 // queueDirName is the queue directory `orange init` creates.
@@ -125,11 +104,11 @@ const queueDirName = ".orange"
 
 const usage = `usage:
   orange [status]
-                show the queue: drafts, work in progress, how many items are
-                done and the last 5, and what is waiting for you (default)
+                show the queue: work in progress by state, how many items
+                are done and the last 5, and what is waiting for you (default)
   orange init  create .orange/ (the work queue) in the current directory,
                 which must be inside a git repository
-  orange new    write a description in $EDITOR; it becomes 0-draft/N-slug.md
+  orange new    write a description in $EDITOR; it becomes .orange/N-slug.md
   orange run    process the queue, then exit (orange run -h for flags)
 `
 
@@ -177,8 +156,8 @@ func runInit(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("queue ready in %s\n", dir)
-	fmt.Printf("write items in %s, add 'tx: start' at the end of one, then 'orange run'\n",
-		folder(newQueue(dir).draft))
+	fmt.Printf("write items in %s/ (or 'orange new'), add 'tx: start' at the end of one, then 'orange run'\n",
+		queueDirName)
 }
 
 // initQueue creates the queue in parent/.orange and returns its path. parent
@@ -282,8 +261,8 @@ func runQueue(args []string) {
 	failures := q.advance()
 
 	// Then each state tick owns gets its stage, in order. Each stage
-	// snapshots its folder up front so an item is processed at most once
-	// per run.
+	// snapshots its items up front so an item is processed at most once
+	// per stage.
 	stages := []struct {
 		state      string
 		act        func(path string) error
@@ -301,7 +280,7 @@ func runQueue(args []string) {
 				fmt.Fprintf(os.Stderr, "FAILED %s: could not claim it: %v\n", name, err)
 				return err
 			}
-			return q.planItem(name, string(planPrompt), q.splitDepth(claimed) < maxSplitDepth)
+			return q.planItem(claimed, string(planPrompt), q.splitDepth(claimed) < maxSplitDepth)
 		}},
 		// Implement stage.
 		{state: "build", act: func(path string) error {
@@ -312,26 +291,24 @@ func runQueue(args []string) {
 			}
 			if latestPlanKind(path) == "split" {
 				// An approved split: create the children; the parent never builds.
-				return q.splitItem(name)
+				return q.splitItem(path)
 			}
-			if _, err := q.fire(path, "start"); err != nil {
+			claimed, err := q.fire(path, "start")
+			if err != nil {
 				fmt.Fprintf(os.Stderr, "FAILED %s: could not claim it: %v\n", name, err)
 				return err
 			}
-			return q.implementItem(name, string(implPrompt), *budget)
+			return q.implementItem(claimed, string(implPrompt), *budget)
 		}},
 		// Merge stage.
-		{state: "merge", act: func(path string) error {
-			return q.commitItem(filepath.Base(path))
-		}},
+		{state: "merge", act: q.commitItem},
 		// Split parents whose last child just landed are done too.
 		{state: "split", act: q.finishParent, quietEmpty: true},
 	}
 	for _, st := range stages {
-		dir := q.dirOf(st.state)
-		paths := mdFiles(dir)
+		paths := q.itemsIn(st.state)
 		if len(paths) == 0 && !st.quietEmpty {
-			fmt.Println("no items in", dir)
+			fmt.Println("no items in state", st.state)
 		}
 		for _, path := range paths {
 			if ev, _ := pendingTx(path); ev != "" {
@@ -352,8 +329,8 @@ func runQueue(args []string) {
 	}
 }
 
-// printWaiting lists every item in a folder where it waits on a human, one
-// per line as "/full/path:LINE: folder: what to do". Emacs compilation-mode
+// printWaiting lists every item in a state where it waits on a human, one
+// per line as "/full/path:LINE: state: what to do". Emacs compilation-mode
 // (and most editors' error parsers) make these lines clickable. LINE is the
 // item's last "## " heading: the newest plan, Blocked or Implemented note.
 func (q queue) printWaiting() {
@@ -368,32 +345,35 @@ func waitingBlock(lines []string) string {
 	return fmt.Sprintf("%d item(s) waiting for you:\n%s\n", len(lines), strings.Join(lines, "\n"))
 }
 
-// waitingLines returns one "/full/path:LINE: folder: what to do" line per
+// waitingLines returns one "/full/path:LINE: state: what to do" line per
 // item waiting on a human, plus split parents with a stuck child.
 // An item ending in a tx: line that isn't valid in its state is listed too,
-// at that line.
+// at that line, as is one whose state: is unknown.
 func (q queue) waitingLines() []string {
 	var lines []string
-	for _, s := range q.wf.States {
-		dir := q.dirOf(s.Name)
-		for _, p := range mdFiles(dir) {
-			if ev, line := pendingTx(p); ev != "" {
-				if _, ok := q.wf.next(s.Name, ev); !ok {
-					lines = append(lines, fmt.Sprintf("%s:%d: %s: unknown event %q in %s; use %s",
-						p, line, filepath.Base(dir), ev, s.Name, q.wf.eventsHint(s.Name)))
-					continue
-				}
+	for _, p := range q.items() {
+		name, err := q.itemState(p)
+		if err != nil {
+			lines = append(lines, fmt.Sprintf("%s:1: %v; set state: in the frontmatter", p, err))
+			continue
+		}
+		s, _ := q.wf.state(name)
+		if ev, line := pendingTx(p); ev != "" {
+			if _, ok := q.wf.next(name, ev); !ok {
+				lines = append(lines, fmt.Sprintf("%s:%d: %s: unknown event %q in %s; use %s",
+					p, line, name, ev, name, q.wf.eventsHint(name)))
+				continue
 			}
-			if s.Hint != "" {
-				lines = append(lines, fmt.Sprintf("%s:%d: %s: %s, then add %s",
-					p, lastHeadingLine(p), filepath.Base(dir), s.Hint, q.wf.eventsHint(s.Name)))
-			}
+		}
+		if s.Hint != "" {
+			lines = append(lines, fmt.Sprintf("%s:%d: %s: %s, then add %s",
+				p, lastHeadingLine(p), name, s.Hint, q.wf.eventsHint(name)))
 		}
 	}
 	// A split parent is tick's, but a stuck child stalls the whole job.
-	for _, p := range mdFiles(q.split) {
+	for _, p := range q.itemsIn("split") {
 		if child, where := q.stuckChild(p); child != "" {
-			lines = append(lines, fmt.Sprintf("%s:%d: %s: step %s is stuck in %s", p, lastHeadingLine(p), filepath.Base(q.split), child, where))
+			lines = append(lines, fmt.Sprintf("%s:%d: split: step %s is stuck in %s", p, lastHeadingLine(p), child, where))
 		}
 	}
 	return lines
@@ -415,11 +395,16 @@ func lastHeadingLine(path string) int {
 	return last
 }
 
+// setup creates the queue's folders and default prompts, and migrates a
+// queue that still uses the old one-folder-per-state layout.
 func (q queue) setup() error {
-	for _, d := range append(q.folders(), q.logDir, filepath.Dir(q.planPromptFile)) {
+	for _, d := range []string{q.completed, q.logDir, filepath.Dir(q.planPromptFile)} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
+	}
+	if err := q.migrate(); err != nil {
+		return err
 	}
 	// Default prompts, written once so you can edit them.
 	for path, text := range map[string]string{
@@ -435,8 +420,73 @@ func (q queue) setup() error {
 	return nil
 }
 
-// folder returns a queue folder's name as shown to people, e.g. "4-build/".
-func folder(dir string) string { return filepath.Base(dir) + "/" }
+// legacyFolders are the folders an older orange kept one per state, and the
+// state each held.
+var legacyFolders = []struct{ dir, state string }{
+	{"0-draft", "draft"},
+	{"1-plan", "plan"},
+	{"2--planning", "planning"},
+	{"3-PLAN-REVIEW", "plan-review"},
+	{"4-build", "build"},
+	{"4--split", "split"},
+	{"5--building", "building"},
+	{"6-BUILD-BLOCKED", "build-blocked"},
+	{"7-BUILD-REVIEW", "build-review"},
+	{"8-merge", "merge"},
+	{"9-MERGE-BLOCKED", "merge-blocked"},
+	{"A--done", "done"},
+}
+
+// hasLegacyFolders reports whether any old state folder exists.
+func (q queue) hasLegacyFolders() bool {
+	for _, l := range legacyFolders {
+		if fi, err := os.Stat(filepath.Join(q.root, l.dir)); err == nil && fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// migrate moves items out of the old state folders: into the queue, or into
+// completed/ from A--done/. The folder was the item's state, so it becomes
+// the frontmatter state:, recorded with a "# State" line unless the item
+// ends in a pending tx: (which the next advance applies). An item whose
+// name is already taken is left where it is, with a warning. Emptied
+// folders are removed.
+func (q queue) migrate() error {
+	for _, l := range legacyFolders {
+		dir := filepath.Join(q.root, l.dir)
+		for _, p := range mdFiles(dir) {
+			destDir := q.root
+			if l.state == finalState {
+				destDir = q.completed
+			}
+			dest := filepath.Join(destDir, filepath.Base(p))
+			if _, err := os.Stat(dest); err == nil {
+				fmt.Fprintf(os.Stderr, "WARNING not migrating %s: %s already exists\n", p, dest)
+				continue
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			data = setFrontmatter(data, "state", l.state)
+			if kind, _, _ := lastRecordIn(string(data)); kind != "tx" {
+				data = []byte(strings.TrimRight(string(data), " \t\r\n") +
+					"\n\n" + stateLine(l.state) + "  (migrated from " + l.dir + "/)\n")
+			}
+			if err := writeAtomic(p, data); err != nil {
+				return err
+			}
+			if err := os.Rename(p, dest); err != nil {
+				return err
+			}
+			fmt.Printf("migrated %s/%s to %s (state %s)\n", l.dir, filepath.Base(p), dest, l.state)
+		}
+		os.Remove(dir) // only succeeds once it's empty
+	}
+	return nil
+}
 
 // mdFiles returns the sorted *.md files in dir.
 func mdFiles(dir string) []string {

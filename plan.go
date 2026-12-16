@@ -77,12 +77,12 @@ type planResult struct {
 	Steps  []step `json:"steps"`
 }
 
-// planItem plans one claimed item. On failure it moves the item back to the
-// queue, reports why, and returns the error.
+// planItem plans one claimed item (in state planning) at item. On failure it
+// sends the item back to plan, reports why, and returns the error.
 // maySplit says whether the planner may split the item (it's below
 // maxSplitDepth).
-func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
-	item := filepath.Join(q.planning, name)
+func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
+	name := filepath.Base(item)
 	var logPath string
 	defer func() {
 		if err == nil {

@@ -67,27 +67,47 @@ func recentlyDone(paths []string, n int) []string {
 	return out
 }
 
-// writeStatus writes the queue's items folder by folder, the completed
-// count with the most recent completions, and what is waiting for you.
+// writeStatus writes the queue's items state by state (in workflow order),
+// the completed count with the most recent completions, and what is
+// waiting for you. It changes nothing; an unmigrated queue gets a hint.
 func (q queue) writeStatus(w io.Writer) {
 	fmt.Fprintf(w, "queue: %s\n", q.root)
-	empty := true
-	for _, dir := range q.folders() {
-		if dir == q.done {
+	if q.hasLegacyFolders() {
+		fmt.Fprintln(w, "old queue folders found; run 'orange run' to migrate")
+	}
+	byState := map[string][]string{}
+	var unknown []string
+	for _, p := range q.items() {
+		s, err := q.itemState(p)
+		if err != nil {
+			unknown = append(unknown, p)
 			continue
 		}
-		paths := mdFiles(dir)
+		byState[s] = append(byState[s], p)
+	}
+	empty := true
+	list := func(heading, suffix string, paths []string) {
 		if len(paths) == 0 {
-			continue
+			return
 		}
 		empty = false
-		fmt.Fprintf(w, "%s (%d)\n", folder(dir), len(paths))
+		fmt.Fprintf(w, "%s (%d)%s\n", heading, len(paths), suffix)
 		for _, p := range paths {
 			fmt.Fprintf(w, "  %s\n", filepath.Base(p))
 		}
 	}
-	done := mdFiles(q.done)
-	fmt.Fprintf(w, "%s (%d completed)\n", folder(q.done), len(done))
+	// In workflow order. A done item still in the queue (a failed move to
+	// completed/, which the next run sweeps) is listed under done.
+	for _, s := range q.wf.States {
+		suffix := ""
+		if s.Hint != "" {
+			suffix = " — your turn"
+		}
+		list(s.Name, suffix, byState[s.Name])
+	}
+	list("unknown state", "", unknown)
+	done := mdFiles(q.completed)
+	fmt.Fprintf(w, "completed (%d)\n", len(done))
 	if len(done) > 0 {
 		empty = false
 		recent := recentlyDone(done, recentDone)

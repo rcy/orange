@@ -113,11 +113,13 @@ func TestInitQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := newQueue(dir)
-	for _, d := range []string{q.draft, q.ready, q.planning, q.planned, q.approved, q.split,
-		q.hacking, q.blocked, q.review, q.accepted, q.mergeBlocked, q.done, q.logDir} {
+	for _, d := range []string{q.completed, q.logDir, filepath.Dir(q.planPromptFile)} {
 		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 			t.Errorf("missing folder %s", d)
 		}
+	}
+	if q.hasLegacyFolders() {
+		t.Errorf("init created old state folders")
 	}
 	if out, err := exec.Command("git", "-C", repo, "status", "--porcelain").Output(); err != nil || len(out) != 0 {
 		t.Errorf("git status after init = %q, %v; want clean", out, err)
@@ -275,6 +277,10 @@ Do B.
 
 Do A.
 
+tx: done
+
+# State plan-review 2026-12-16 01:34
+
 ## Feedback
 
 ok
@@ -289,7 +295,7 @@ ok
 }
 
 func TestLatestPlanKindAndRequest(t *testing.T) {
-	item := writeItem(t, "---\nrepo: /x\n---\nThe request.\n\nMore.\n\nstate: draft\ntx: start\nstate: plan\n\n## Split (1)\n\nr\n\n## Feedback\n\nno\n\n## Plan (2)\n\nplan\n")
+	item := writeItem(t, "---\nrepo: /x\nstate: plan\n---\nThe request.\n\nMore.\n\nstate: draft\ntx: start\nstate: plan\n\ntx: start\n\n# State plan 2026-12-16 01:34\n\n## Split (1)\n\nr\n\n## Feedback\n\nno\n\n## Plan (2)\n\nplan\n")
 	if k := latestPlanKind(item); k != "plan" {
 		t.Fatalf("latestPlanKind = %q, want plan (latest wins)", k)
 	}

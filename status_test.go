@@ -16,15 +16,21 @@ func statusOf(q queue) string {
 	return b.String()
 }
 
+// item writes an item in state at path.
+func item(t *testing.T, path, state string) {
+	t.Helper()
+	write(t, path, "---\nstate: "+state+"\n---\nx\n")
+}
+
 func TestWriteStatus(t *testing.T) {
 	q := newTestQueue(t)
-	touch(t, filepath.Join(q.draft, "2-b.md"))
-	touch(t, filepath.Join(q.draft, "1-a.md"))
-	touch(t, filepath.Join(q.ready, "3-c.md"))
-	touch(t, filepath.Join(q.review, "4-d.md"))
+	touch(t, filepath.Join(q.root, "2-b.md")) // no state: a draft
+	item(t, filepath.Join(q.root, "1-a.md"), "draft")
+	item(t, filepath.Join(q.root, "3-c.md"), "plan")
+	item(t, filepath.Join(q.root, "4-d.md"), "build-review")
 
 	out := statusOf(q)
-	headings := []string{"0-draft/ (2)", "1-plan/ (1)", "7-BUILD-REVIEW/ (1)", "A--done/ (0 completed)"}
+	headings := []string{"draft (2)\n", "plan (1)\n", "build-review (1) — your turn\n", "completed (0)\n"}
 	last := -1
 	for _, h := range headings {
 		i := strings.Index(out, h)
@@ -41,11 +47,14 @@ func TestWriteStatus(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "4-build/") {
-		t.Errorf("empty folder listed:\n%s", out)
+	if strings.Contains(out, "\nbuild (") {
+		t.Errorf("empty state listed:\n%s", out)
+	}
+	if strings.Contains(out, "old queue folders") {
+		t.Errorf("migrate hint on a new queue:\n%s", out)
 	}
 	if !strings.Contains(out, "1 item(s) waiting for you:") ||
-		!strings.Contains(out, filepath.Join(q.review, "4-d.md")+":1: 7-BUILD-REVIEW: review the branch, then add tx: approve or tx: revise") {
+		!strings.Contains(out, filepath.Join(q.root, "4-d.md")+":1: build-review: review the branch, then add tx: approve or tx: revise") {
 		t.Errorf("review item not in waiting section:\n%s", out)
 	}
 	for _, l := range strings.Split(out, "\n") {
@@ -61,7 +70,7 @@ func TestWriteStatusDone(t *testing.T) {
 	names := []string{"g", "f", "e", "d", "c", "b", "a"}
 	base := time.Now().Add(-time.Hour)
 	for i, n := range names {
-		p := filepath.Join(q.done, n+".md")
+		p := filepath.Join(q.completed, n+".md")
 		touch(t, p)
 		mt := base.Add(time.Duration(i) * time.Minute)
 		if err := os.Chtimes(p, mt, mt); err != nil {
@@ -69,7 +78,7 @@ func TestWriteStatusDone(t *testing.T) {
 		}
 	}
 	out := statusOf(q)
-	if !strings.Contains(out, "A--done/ (7 completed)\n  last 5:\n    a.md\n    b.md\n    c.md\n    d.md\n    e.md\n") {
+	if !strings.Contains(out, "completed (7)\n  last 5:\n    a.md\n    b.md\n    c.md\n    d.md\n    e.md\n") {
 		t.Errorf("unexpected done section:\n%s", out)
 	}
 	for _, n := range []string{"f.md", "g.md"} {
@@ -110,10 +119,42 @@ func TestRecentlyDone(t *testing.T) {
 
 func TestWriteStatusEmpty(t *testing.T) {
 	out := statusOf(newTestQueue(t))
-	for _, want := range []string{"queue is empty; 'orange new' to write an item", "A--done/ (0 completed)", "nothing waiting for you"} {
+	for _, want := range []string{"queue is empty; 'orange new' to write an item", "completed (0)", "nothing waiting for you"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestWriteStatusLegacy(t *testing.T) {
+	root := t.TempDir()
+	old := filepath.Join(root, "1-plan", "1-a.md")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	touch(t, old)
+	out := statusOf(newQueue(root))
+	if !strings.Contains(out, "old queue folders found; run 'orange run' to migrate") {
+		t.Errorf("no migrate hint:\n%s", out)
+	}
+	if got := readFile(t, old); got != "x\n" {
+		t.Errorf("status changed the old item: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "completed")); !os.IsNotExist(err) {
+		t.Errorf("status created completed/")
+	}
+}
+
+func TestWriteStatusUnknownState(t *testing.T) {
+	q := newTestQueue(t)
+	p := filepath.Join(q.root, "1-a.md")
+	item(t, p, "bogus")
+	out := statusOf(q)
+	if !strings.Contains(out, "unknown state (1)\n  1-a.md\n") {
+		t.Errorf("missing unknown state group:\n%s", out)
+	}
+	if !strings.Contains(out, p+`:1: unknown state "bogus"; set state: in the frontmatter`) {
+		t.Errorf("missing waiting line:\n%s", out)
 	}
 }
 
