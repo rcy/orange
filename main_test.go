@@ -142,13 +142,13 @@ func TestInitQueue(t *testing.T) {
 		t.Errorf("re-init overwrote the plan prompt: %q", b)
 	}
 	exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
-	if n := strings.Count(string(exclude), "/.orange/"); n != 1 {
-		t.Errorf("exclude has /.orange/ %d times, want 1:\n%s", n, exclude)
+	if strings.Contains(string(exclude), ".orange") {
+		t.Errorf("exclude mentions .orange; the queue's .gitignore should be the only ignore:\n%s", exclude)
 	}
 }
 
-// A queue set up without initQueue (orange run -dir, $AGENTS_DIR) has no
-// exclude entry, but still keeps itself out of git.
+// A queue set up without initQueue (orange run -dir, $AGENTS_DIR) does not
+// get a .gitignore, and deleting one stays deleted across setup.
 func TestQueueSetupIgnoresItself(t *testing.T) {
 	repo := t.TempDir()
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
@@ -158,15 +158,10 @@ func TestQueueSetupIgnoresItself(t *testing.T) {
 	if err := q.setup(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(q.root, "1-test.md"), []byte("---\nstate: draft\n---\nx\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command("git", "-C", repo, "status", "--porcelain", "--untracked-files=all").Output(); err != nil || len(out) != 0 {
-		t.Errorf("git status after setup = %q, %v; want clean", out, err)
-	}
-
-	// Re-running setup keeps an edited .gitignore.
 	gi := filepath.Join(q.root, ".gitignore")
+	if _, err := os.Stat(gi); !os.IsNotExist(err) {
+		t.Errorf("setup wrote .gitignore (stat err %v); only init should", err)
+	}
 	if err := os.WriteFile(gi, []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

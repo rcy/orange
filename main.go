@@ -167,36 +167,22 @@ func runInit(args []string) {
 // initQueue creates the queue in parent/.orange and returns its path. parent
 // must be inside a git work tree: that repo is where items without `repo:`
 // get built. The queue's churn must never show up in `git status`, which
-// tick's planning tripwire watches: setup writes .orange/.gitignore (`*`),
-// so the queue ignores itself, and as a fallback .orange/ is also added to
-// the repo's local exclude file (never committed). To commit the queue
-// instead, delete .orange/.gitignore (it is written only once, so it stays
-// gone) and the exclude entry.
+// tick's planning tripwire watches: init writes .orange/.gitignore (`*`),
+// so the queue ignores itself. `orange run` and `orange new` never write it,
+// so it can be deleted (or edited) to commit the queue instead.
 func initQueue(parent string) (string, error) {
-	top, err := gitutil.Run(parent, "rev-parse", "--show-toplevel")
-	if err != nil {
+	if _, err := gitutil.Run(parent, "rev-parse", "--show-toplevel"); err != nil {
 		return "", fmt.Errorf("%s is not inside a git repository; run 'git init' first", parent)
 	}
 	dir := filepath.Join(parent, queueDirName)
 	if err := newQueue(dir).setup(); err != nil {
 		return "", err
 	}
-	exclude, err := gitutil.Run(parent, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
-	if err != nil {
-		return "", err
-	}
-	if p, err := filepath.EvalSymlinks(dir); err == nil {
-		dir = p
-	}
-	if p, err := filepath.EvalSymlinks(top); err == nil {
-		top = p
-	}
-	rel, err := filepath.Rel(top, dir)
-	if err != nil {
-		return "", err
-	}
-	if err := gitutil.EnsureLine(exclude, "/"+filepath.ToSlash(rel)+"/"); err != nil {
-		return "", fmt.Errorf("adding %s to %s: %w", rel, exclude, err)
+	gi := filepath.Join(dir, ".gitignore")
+	if _, err := os.Stat(gi); errors.Is(err, os.ErrNotExist) {
+		if err := os.WriteFile(gi, []byte(queueGitignore), 0o644); err != nil {
+			return "", err
+		}
 	}
 	return dir, nil
 }
@@ -402,13 +388,14 @@ func lastHeadingLine(path string) int {
 	return last
 }
 
-// queueGitignore is the queue's own .gitignore: it ignores everything in the
-// queue, itself included, so the queue stays out of git wherever it lives and
-// however it was created.
-const queueGitignore = "# created by orange: keep the queue out of git\n*\n"
+// queueGitignore is the .gitignore `orange init` writes: it ignores everything
+// in the queue, itself included, so the queue stays out of git wherever it
+// lives.
+const queueGitignore = "# created by orange init: keep the queue out of git\n*\n"
 
-// setup creates the queue's folders, default prompts and .gitignore, and
-// migrates a queue that still uses the old one-folder-per-state layout.
+// setup creates the queue's folders and default prompts, and migrates a
+// queue that still uses the old one-folder-per-state layout. It does not
+// write .gitignore; only init does.
 func (q queue) setup() error {
 	for _, d := range []string{q.completed, q.logDir, filepath.Dir(q.planPromptFile)} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -418,12 +405,10 @@ func (q queue) setup() error {
 	if err := q.migrate(); err != nil {
 		return err
 	}
-	// Default prompts and the queue's .gitignore, written once so you can
-	// edit them (delete .gitignore to commit the queue).
+	// Default prompts, written once so you can edit them.
 	for path, text := range map[string]string{
-		q.planPromptFile:                     defaultPlanPrompt,
-		q.implPromptFile:                     defaultImplementPrompt,
-		filepath.Join(q.root, ".gitignore"): queueGitignore,
+		q.planPromptFile: defaultPlanPrompt,
+		q.implPromptFile: defaultImplementPrompt,
 	} {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
