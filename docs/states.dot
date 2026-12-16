@@ -1,0 +1,59 @@
+// Orange queue: folders are states, moving a file is a transition.
+// Render: dot -Tsvg states.dot -o states.svg
+//
+// Node style  = who owns the folder:
+//   CAPITALS (red, bold)    waiting for me (tick's "waiting for you" list)
+//   x-name   (blue)         I drop work here, tick picks it up
+//   x--name  (gray, dashed) tick-owned, I never put files here
+// Edge style  = who moves the file:
+//   solid black  tick
+//   bold green   me
+digraph orange {
+  rankdir=LR;
+  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11];
+  edge [fontname="Helvetica", fontsize=9];
+
+  // folders
+  draft        [label="0-draft\n(my scratch)",              fillcolor="#eeeeee"];
+  plan         [label="1-plan\n\"plan this\"",              fillcolor="#cfe2ff"];
+  planning     [label="2--planning\nagent planning",        fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  planReview   [label="3-PLAN-REVIEW",                      fillcolor="#ffd6d6", penwidth=2];
+  build        [label="4-build\n\"build this\"",            fillcolor="#cfe2ff"];
+  split        [label="4--split\nparent waits on steps",    fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  building     [label="5--building\nagent implementing",    fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  buildBlocked [label="6-BUILD-BLOCKED",                    fillcolor="#ffd6d6", penwidth=2];
+  buildReview  [label="7-BUILD-REVIEW",                     fillcolor="#ffd6d6", penwidth=2];
+  merge        [label="8-merge\n\"merge this\"",            fillcolor="#cfe2ff"];
+  mergeBlocked [label="9-MERGE-BLOCKED",                    fillcolor="#ffd6d6", penwidth=2];
+  done         [label="A--done\nsquashed into main",        fillcolor="#d4edda", style="rounded,filled,dashed"];
+
+  // human moves
+  edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
+  draft        -> plan        [label="request ready"];
+  planReview   -> build       [label="approve plan / split"];
+  planReview   -> plan        [label="## Feedback\n(revise)"];
+  buildBlocked -> build       [label="## Answers /\nresolve conflict"];
+  buildReview  -> build       [label="## Feedback"];
+  buildReview  -> merge       [label="accept"];
+  mergeBlocked -> merge       [label="fix cause, retry"];
+
+  // tick moves
+  edge [color="black", fontcolor="black", penwidth=1];
+  plan         -> planning    [label="claim\n(after: dep done)"];
+  planning     -> planReview  [label="## Plan or ## Split"];
+  planning     -> plan        [label="plan failed\n(requeue)", style=dashed];
+  build        -> building    [label="claim (plan)"];
+  build        -> split       [label="latest is ## Split:\nchildren created"];
+  build        -> buildBlocked [label="split failed", style=dashed];
+  building     -> buildReview [label="done, tests pass,\ncommitted"];
+  building     -> buildBlocked [label="blocked / failed /\nmerge conflict", style=dashed];
+  merge        -> done        [label="sync, test, squash,\nclean up"];
+  merge        -> mergeBlocked [label="unsafe / conflict /\ntests fail", style=dashed];
+  split        -> done        [label="all children\nin A--done"];
+
+  // a split spawns child items (not a move: new files)
+  edge [color="#1565c0", fontcolor="#1565c0", style=dotted, penwidth=1.5];
+  build        -> plan        [label="spawn step items\n(parent:, after:)", constraint=false];
+
+  { rank=same; planReview; buildBlocked; buildReview; mergeBlocked; }
+}
