@@ -282,7 +282,7 @@ func runQueue(args []string) {
 				fmt.Printf("holding %s until %s is done\n", name, dep)
 				return nil
 			}
-			if latestPlanKind(path) == "split" {
+			if item.LatestPlanKind(path) == "split" {
 				// An approved split: create the children; the parent never builds.
 				return q.splitItem(path)
 			}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,101 +15,6 @@ import (
 // depth 0, its children depth 1, and so on. At the limit the planner's
 // schema only allows "plan".
 const maxSplitDepth = 2
-
-// step is one child of a split, as written under "## Split".
-type step struct {
-	Title   string `json:"title"`
-	Request string `json:"request"`
-}
-
-// latestPlanKind reports whether the item's latest planning section is a
-// "## Plan (...)" or a "## Split (...)", or "" if it has neither.
-func latestPlanKind(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	kind := ""
-	for _, l := range strings.Split(string(data), "\n") {
-		switch {
-		case strings.HasPrefix(l, "## Plan ("):
-			kind = "plan"
-		case strings.HasPrefix(l, "## Split ("):
-			kind = "split"
-		}
-	}
-	return kind
-}
-
-var stepHeading = regexp.MustCompile(`^###\s+(?:Step\s+\d+\s*[:.)-]\s*)?(.*?)\s*$`)
-
-// parseSteps reads the "### ..." subsections of the item's latest
-// "## Split (...)" section, in file order. Each heading's text (minus an
-// optional "Step N:" prefix) is the title; the lines below it are the
-// request. Numbering comes from the order, so reordering by hand works.
-func parseSteps(path string) ([]step, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(string(data), "\n")
-	start := -1
-	for i, l := range lines {
-		if strings.HasPrefix(l, "## Split (") {
-			start = i + 1
-		}
-	}
-	if start < 0 {
-		return nil, errors.New("no '## Split' section")
-	}
-	var steps []step
-	var body []string
-	flush := func() {
-		if len(steps) > 0 {
-			steps[len(steps)-1].Request = strings.TrimSpace(strings.Join(body, "\n"))
-		}
-		body = nil
-	}
-	for _, l := range lines[start:] {
-		if strings.HasPrefix(l, "## ") {
-			break
-		}
-		if strings.HasPrefix(l, "### ") {
-			flush()
-			title := stepHeading.FindStringSubmatch(l)[1]
-			steps = append(steps, step{Title: title})
-			continue
-		}
-		if item.IsRecord(l) { // tx:/state: lines after the section
-			continue
-		}
-		body = append(body, l)
-	}
-	flush()
-	for i, s := range steps {
-		if s.Title == "" || s.Request == "" {
-			return nil, fmt.Errorf("step %d has no title or no request", i+1)
-		}
-	}
-	if len(steps) < 2 {
-		return nil, fmt.Errorf("a split needs at least 2 steps, found %d", len(steps))
-	}
-	return steps, nil
-}
-
-// formatSplit renders a split for the item: the reason, then one
-// "### Step N: title" subsection per step.
-func formatSplit(reason string, steps []step) string {
-	var b strings.Builder
-	b.WriteString(strings.TrimSpace(reason))
-	for i, s := range steps {
-		fmt.Fprintf(&b, "\n\n### Step %d: %s\n\n%s", i+1, strings.TrimSpace(s.Title), strings.TrimSpace(s.Request))
-	}
-	return b.String()
-}
-
-// itemBase is an item's name without ".md": what parent: and after: refer to.
-func itemBase(name string) string { return strings.TrimSuffix(filepath.Base(name), ".md") }
 
 // itemDirs lists the folders that hold items: the queue (in progress) and
 // completed/.
@@ -222,7 +126,7 @@ func (q queue) splitItem(itemPath string) (err error) {
 	if err != nil {
 		return err
 	}
-	steps, err := parseSteps(itemPath) // as the file is now, so hand edits count
+	steps, err := item.ParseSteps(itemPath) // as the file is now, so hand edits count
 	if err != nil {
 		return err
 	}
@@ -231,7 +135,7 @@ func (q queue) splitItem(itemPath string) (err error) {
 	// Each child gets a new item number, then the numbers of the item being
 	// split and its ancestors (closest first), then the step's slug:
 	// 1-parent-task splits into 2-1-child-task, 3-1-other-child-task.
-	parent := itemBase(name)
+	parent := item.Base(name)
 	children := make([]string, len(steps))
 	n := q.nextItemNumber()
 	prefix := strings.Join(q.lineageNumbers(itemPath), "-")
@@ -250,7 +154,7 @@ func (q queue) splitItem(itemPath string) (err error) {
 		}
 	}
 
-	request := itemRequest(itemPath)
+	request := item.Request(itemPath)
 	for i, s := range steps {
 		var b strings.Builder
 		b.WriteString("---\n")
@@ -265,7 +169,7 @@ func (q queue) splitItem(itemPath string) (err error) {
 		}
 		b.WriteString("state: plan\n---\n")
 		fmt.Fprintf(&b, "%s\n\n## Context\n\nThis is step %d of %d of a larger job, `%s`. Earlier steps are already merged into the code you are looking at; later steps come after this one, so leave their work to them.\n\nThe whole job:\n\n%s\n\nAll steps:\n\n",
-			strings.TrimSpace(s.Request), i+1, len(steps), parent, quote(request))
+			strings.TrimSpace(s.Request), i+1, len(steps), parent, item.Quote(request))
 		for j, t := range steps {
 			marker := ""
 			if j == i {
@@ -328,42 +232,6 @@ func (q queue) splitItem(itemPath string) (err error) {
 	return nil
 }
 
-// itemRequest returns the item's body before its first "## " heading,
-// without the frontmatter or tx:/# State records: the original request.
-func itemRequest(path string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(string(data), "\n")
-	i := 0
-	if len(lines) > 0 && lines[0] == "---" {
-		for i = 1; i < len(lines) && lines[i] != "---"; i++ {
-		}
-		i++
-	}
-	var out []string
-	for ; i < len(lines); i++ {
-		if strings.HasPrefix(lines[i], "## ") {
-			break
-		}
-		if item.IsRecord(lines[i]) {
-			continue
-		}
-		out = append(out, lines[i])
-	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
-}
-
-// quote renders text as a markdown blockquote.
-func quote(text string) string {
-	lines := strings.Split(text, "\n")
-	for i, l := range lines {
-		lines[i] = strings.TrimRight("> "+l, " ")
-	}
-	return strings.Join(lines, "\n")
-}
-
 var squashedLine = regexp.MustCompile("as `([0-9a-f]{4,})`: (.*)$")
 
 // finishParent moves a parent in state split whose children are all in
@@ -371,7 +239,7 @@ var squashedLine = regexp.MustCompile("as `([0-9a-f]{4,})`: (.*)$")
 // Problems are warnings, not failures: the parent just waits.
 func (q queue) finishParent(path string) error {
 	name := filepath.Base(path)
-	kids := q.childrenOf(itemBase(name))
+	kids := q.childrenOf(item.Base(name))
 	if len(kids) == 0 {
 		fmt.Fprintf(os.Stderr, "WARNING %s is in state split but has no children\n", name)
 		return nil
@@ -381,11 +249,11 @@ func (q queue) finishParent(path string) error {
 		if filepath.Dir(k) != q.completed {
 			return nil
 		}
-		line := "- `" + itemBase(k) + "`"
+		line := "- `" + item.Base(k) + "`"
 		if data, err := os.ReadFile(k); err == nil {
 			for _, l := range strings.Split(string(data), "\n") {
 				if m := squashedLine.FindStringSubmatch(l); m != nil {
-					line = fmt.Sprintf("- `%s`: `%s` %s", itemBase(k), m[1], m[2])
+					line = fmt.Sprintf("- `%s`: `%s` %s", item.Base(k), m[1], m[2])
 				}
 			}
 		}
@@ -407,12 +275,12 @@ func (q queue) finishParent(path string) error {
 // stuckChild returns the first child of a split parent that's in a blocked
 // state, and that state, or "", "" if none is.
 func (q queue) stuckChild(parentPath string) (string, string) {
-	for _, k := range q.childrenOf(itemBase(parentPath)) {
+	for _, k := range q.childrenOf(item.Base(parentPath)) {
 		if filepath.Dir(k) == q.completed {
 			continue
 		}
 		if s, err := q.itemState(k); err == nil && (s == "build-blocked" || s == "merge-blocked") {
-			return itemBase(k), s
+			return item.Base(k), s
 		}
 	}
 	return "", ""

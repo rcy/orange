@@ -75,10 +75,10 @@ const planSchemaTemplate = `{
 }`
 
 type planResult struct {
-	Kind   string `json:"kind"`
-	Plan   string `json:"plan"`
-	Reason string `json:"reason"`
-	Steps  []step `json:"steps"`
+	Kind   string      `json:"kind"`
+	Plan   string      `json:"plan"`
+	Reason string      `json:"reason"`
+	Steps  []item.Step `json:"steps"`
 }
 
 // planItem plans one claimed item (in state planning) at itemPath. On failure it
@@ -212,7 +212,7 @@ func (q queue) planItem(itemPath, prompt string, maySplit bool) (err error) {
 		if len(res.Steps) < 2 {
 			return fmt.Errorf("a split needs at least 2 steps, got %d", len(res.Steps))
 		}
-		if err := item.AppendSection(itemPath, "Split", formatSplit(res.Reason, res.Steps)); err != nil {
+		if err := item.AppendSection(itemPath, "Split", item.FormatSplit(res.Reason, res.Steps)); err != nil {
 			return err
 		}
 	default:

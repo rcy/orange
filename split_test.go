@@ -13,16 +13,16 @@ import (
 
 func splitParent(t *testing.T, path, repo, parent string, titles ...string) {
 	t.Helper()
-	var steps []step
+	var steps []item.Step
 	for _, ti := range titles {
-		steps = append(steps, step{Title: ti, Request: "Do " + ti + "."})
+		steps = append(steps, item.Step{Title: ti, Request: "Do " + ti + "."})
 	}
 	fm := "---\nrepo: " + repo + "\n"
 	if parent != "" {
 		fm += "parent: " + parent + "\n"
 	}
 	fm += "state: build\n---\n"
-	write(t, path, fm+"the job\n\n## Split (2026-12-16 03:00)\n\n"+formatSplit("too big", steps)+"\n")
+	write(t, path, fm+"the job\n\n## Split (2026-12-16 03:00)\n\n"+item.FormatSplit("too big", steps)+"\n")
 }
 
 func TestSplitItemNaming(t *testing.T) {
