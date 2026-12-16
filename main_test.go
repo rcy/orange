@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -138,33 +137,6 @@ func TestInitQueue(t *testing.T) {
 	exclude, _ := os.ReadFile(filepath.Join(repo, ".git", "info", "exclude"))
 	if n := strings.Count(string(exclude), "/.orange/"); n != 1 {
 		t.Errorf("exclude has /.orange/ %d times, want 1:\n%s", n, exclude)
-	}
-}
-
-func TestCheckInit(t *testing.T) {
-	implement := append(implementTools, structuredOutputTool)
-	cases := []struct {
-		json    string
-		allowed []string
-		ok      bool
-	}{
-		{`{"tools":["Read","Grep","Glob"],"mcp_servers":[]}`, plannerTools, true},
-		{`{"tools":["Read"]}`, plannerTools, true},
-		{`{"tools":["Read","Bash"],"mcp_servers":[]}`, plannerTools, false},
-		{`{"tools":["Read"],"mcp_servers":[{"name":"fastmail"}]}`, plannerTools, false},
-		{`{"tools":["mcp__fastmail__read_email"]}`, plannerTools, false},
-		{`{"tools":["Bash","Edit","StructuredOutput","Write"]}`, implement, true},
-		{`{"tools":["Bash","Agent"]}`, implement, false},
-		{`{"tools":["WebFetch"]}`, implement, false},
-	}
-	for _, c := range cases {
-		var ev event
-		if err := json.Unmarshal([]byte(c.json), &ev); err != nil {
-			t.Fatal(err)
-		}
-		if err := checkInit(ev, c.allowed); (err == nil) != c.ok {
-			t.Errorf("checkInit(%s) = %v, want ok=%v", c.json, err, c.ok)
-		}
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"orange/internal/agent"
 )
 
 // The only tools the planner may have. The init event must match this.
@@ -152,17 +154,17 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 		return err
 	}
 
-	result, runErr := agentRun{
-		dir:       wt,
-		stdin:     item,
-		prompt:    prompt,
-		logPath:   logPath,
-		tools:     tools,
-		initExtra: []string{structuredOutputTool},
-		allowed:   allowed,
-		maxTurns:  "40",
-		extra:     []string{"--json-schema", fmt.Sprintf(planSchemaTemplate, kinds)},
-	}.run()
+	result, runErr := agent.Run{
+		Dir:       wt,
+		Stdin:     item,
+		Prompt:    prompt,
+		LogPath:   logPath,
+		Tools:     tools,
+		InitExtra: []string{structuredOutputTool},
+		Allowed:   allowed,
+		MaxTurns:  "40",
+		Extra:     []string{"--json-schema", fmt.Sprintf(planSchemaTemplate, kinds)},
+	}.Start()
 
 	// The tripwire runs whatever happened to the agent.
 	after, err := git(repo, "status", "--porcelain")

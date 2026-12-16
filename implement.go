@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"orange/internal/agent"
 )
 
 // Built-in tools the implementer may have. Bash is limited by permission
@@ -177,17 +179,17 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 	// creating directories. Claude Code's path checks deny them outside the
 	// working directory (the worktree), which tick's tripwires also watch.
 	allowed := []string{"Read", "Grep", "Glob", "Edit", "Write", fmt.Sprintf("Bash(%s:*)", testCmd), "Bash(rm:*)", "Bash(mv:*)", "Bash(mkdir:*)"}
-	ev, runErr := agentRun{
-		dir:       wt,
-		stdin:     item,
-		prompt:    prompt + "\nThe test command for this repository is:\n\n    " + testCmd + "\n",
-		logPath:   logPath,
-		tools:     implementTools,
-		initExtra: []string{structuredOutputTool},
-		allowed:   allowed,
-		maxTurns:  "150",
-		extra:     []string{"--json-schema", implementSchema, "--max-budget-usd", budget},
-	}.run()
+	ev, runErr := agent.Run{
+		Dir:       wt,
+		Stdin:     item,
+		Prompt:    prompt + "\nThe test command for this repository is:\n\n    " + testCmd + "\n",
+		LogPath:   logPath,
+		Tools:     implementTools,
+		InitExtra: []string{structuredOutputTool},
+		Allowed:   allowed,
+		MaxTurns:  "150",
+		Extra:     []string{"--json-schema", implementSchema, "--max-budget-usd", budget},
+	}.Start()
 
 	repoAfter, err := git(repo, "status", "--porcelain")
 	if err != nil {

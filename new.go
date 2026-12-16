@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"orange/internal/agent"
 )
 
 // newItemComment is the first line of the file `orange new` opens. It is
@@ -97,17 +99,17 @@ func (q queue) claudeSlug(desc string) (string, error) {
 		return "", err
 	}
 
-	ev, err := agentRun{
-		dir:       tmpDir,
-		stdin:     in.Name(),
-		prompt:    slugPrompt,
-		logPath:   filepath.Join(q.logDir, "new-"+time.Now().Format("20060102-150405")+".jsonl"),
-		tools:     nil,
-		initExtra: []string{structuredOutputTool},
-		allowed:   []string{structuredOutputTool},
-		maxTurns:  "3",
-		extra:     []string{"--json-schema", slugSchema, "--model", "haiku"},
-	}.run()
+	ev, err := agent.Run{
+		Dir:       tmpDir,
+		Stdin:     in.Name(),
+		Prompt:    slugPrompt,
+		LogPath:   filepath.Join(q.logDir, "new-"+time.Now().Format("20060102-150405")+".jsonl"),
+		Tools:     nil,
+		InitExtra: []string{structuredOutputTool},
+		Allowed:   []string{structuredOutputTool},
+		MaxTurns:  "3",
+		Extra:     []string{"--json-schema", slugSchema, "--model", "haiku"},
+	}.Start()
 	if err != nil {
 		return "", err
 	}

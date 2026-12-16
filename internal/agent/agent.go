@@ -1,4 +1,6 @@
-package main
+// Package agent runs `claude -p` in an explicitly minimal environment and
+// checks, from its init event, that the environment is what was asked for.
+package agent
 
 import (
 	"bufio"
@@ -14,8 +16,8 @@ import (
 	"time"
 )
 
-// event holds the fields tick reads from claude's stream-json output.
-type event struct {
+// Event holds the fields orange reads from claude's stream-json output.
+type Event struct {
 	Type              string            `json:"type"`
 	Subtype           string            `json:"subtype"`
 	Tools             []string          `json:"tools"`
@@ -27,20 +29,20 @@ type event struct {
 	TotalCostUSD      float64           `json:"total_cost_usd"`
 }
 
-// agentRun describes one `claude -p` invocation.
-type agentRun struct {
-	dir       string   // working directory
-	stdin     string   // file piped on stdin (the item)
-	prompt    string   // passed as the -p argument
-	logPath   string   // stream-json output is copied here
-	tools     []string // built-in tools that may exist (--tools)
-	initExtra []string // tools other flags add (e.g. StructuredOutput)
-	allowed   []string // --allowedTools permission rules, one per entry
-	extra     []string // more flags
-	maxTurns  string
+// Run describes one `claude -p` invocation.
+type Run struct {
+	Dir       string   // working directory
+	Stdin     string   // file piped on stdin (the item)
+	Prompt    string   // passed as the -p argument
+	LogPath   string   // stream-json output is copied here
+	Tools     []string // built-in tools that may exist (--tools)
+	InitExtra []string // tools other flags add (e.g. StructuredOutput)
+	Allowed   []string // --allowedTools permission rules, one per entry
+	Extra     []string // more flags
+	MaxTurns  string
 }
 
-// run starts claude in an explicitly minimal environment, tees its
+// Start runs claude in an explicitly minimal environment, tees its
 // stream-json output to the log, and returns the final result event.
 //
 //	--restricted          ignore user/project/local settings (inherited allow
@@ -48,38 +50,38 @@ type agentRun struct {
 //	--tools               only these built-in tools exist at all
 //	--strict-mcp-config   no MCP servers (none passed via --mcp-config)
 //
-// If the init event shows any tool outside a.tools or any MCP server, the
+// If the init event shows any tool outside r.Tools or any MCP server, the
 // agent and everything it spawned are killed before it does anything else.
 // A non-success result is an error.
-func (a agentRun) run() (*event, error) {
-	args := []string{"-p", a.prompt,
+func (r Run) Start() (*Event, error) {
+	args := []string{"-p", r.Prompt,
 		"--restricted",
-		"--tools", strings.Join(a.tools, ","),
+		"--tools", strings.Join(r.Tools, ","),
 		"--disallowedTools", "mcp__*",
 		"--strict-mcp-config",
 		"--permission-mode", "dontAsk",
-		"--max-turns", a.maxTurns,
+		"--max-turns", r.MaxTurns,
 		"--output-format", "stream-json", "--verbose",
 	}
-	args = append(args, a.extra...)
+	args = append(args, r.Extra...)
 	// Last, since the flag takes a variable number of values. Separate
 	// values, so a rule like Bash(cmd a,b:*) survives intact.
-	args = append(append(args, "--allowedTools"), a.allowed...)
+	args = append(append(args, "--allowedTools"), r.Allowed...)
 	cmd := exec.Command("claude", args...)
-	cmd.Dir = a.dir
+	cmd.Dir = r.Dir
 	cmd.Stderr = os.Stderr
 	// Own process group, so an abort also kills anything claude spawned.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 5 * time.Second
 
-	in, err := os.Open(a.stdin)
+	in, err := os.Open(r.Stdin)
 	if err != nil {
 		return nil, err
 	}
 	defer in.Close()
 	cmd.Stdin = in
 
-	logFile, err := os.Create(a.logPath)
+	logFile, err := os.Create(r.LogPath)
 	if err != nil {
 		return nil, err
 	}
@@ -95,20 +97,20 @@ func (a agentRun) run() (*event, error) {
 
 	var (
 		sawInit bool
-		last    *event // last result event
+		last    *Event // last result event
 		envErr  error
 	)
-	r := bufio.NewReader(out)
+	br := bufio.NewReader(out)
 	for {
-		line, readErr := r.ReadBytes('\n')
+		line, readErr := br.ReadBytes('\n')
 		if len(line) > 0 {
 			logFile.Write(line)
-			var ev event
+			var ev Event
 			if json.Unmarshal(bytes.TrimSpace(line), &ev) == nil {
 				switch {
 				case ev.Type == "system" && ev.Subtype == "init" && !sawInit:
 					sawInit = true
-					envErr = checkInit(ev, append(slices.Clone(a.tools), a.initExtra...))
+					envErr = CheckInit(ev, append(slices.Clone(r.Tools), r.InitExtra...))
 				case ev.Type == "result":
 					last = &ev
 				}
@@ -147,8 +149,8 @@ func (a agentRun) run() (*event, error) {
 	return last, nil
 }
 
-// checkInit rejects any tool outside allowed and any MCP server.
-func checkInit(ev event, allowed []string) error {
+// CheckInit rejects any tool outside allowed and any MCP server.
+func CheckInit(ev Event, allowed []string) error {
 	var extra []string
 	for _, t := range ev.Tools {
 		if !slices.Contains(allowed, t) {
