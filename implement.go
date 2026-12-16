@@ -100,7 +100,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 		if apErr := appendSection(item, blockedHeading, body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}
-		if mvErr := os.Rename(item, filepath.Join(q.blocked, name)); mvErr != nil {
+		if _, mvErr := q.fire(item, "blocked"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
 		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
@@ -146,7 +146,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	// Bring the branch up to date with the base before the agent starts. On
 	// a first run this is a fast-forward. A conflict means concurrent work
 	// collided: the merge is aborted and a human looks at it.
-	synced, conflict, err := syncWithBase(wt, base, branch, folder(q.approved))
+	synced, conflict, err := syncWithBase(wt, base, branch, "retry")
 	if err != nil {
 		return err
 	}
@@ -220,7 +220,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 				blockedBody += "\n- " + qn
 			}
 		}
-		blockedBody += "\n\nAnswer below, then move this file back to " + folder(q.approved) + "."
+		blockedBody += "\n\nAnswer below, then add `tx: retry` at the end of this file."
 		return errors.New("agent reported it is blocked")
 	}
 
@@ -286,7 +286,7 @@ func (q queue) implementItem(name, prompt, budget string) (err error) {
 	if err := appendSection(item, "Implemented", body); err != nil {
 		return err
 	}
-	if err := os.Rename(item, filepath.Join(q.review, name)); err != nil {
+	if _, err := q.fire(item, "done"); err != nil {
 		return err
 	}
 	fmt.Printf("implemented %s  (branch %s)\n", name, branch)
@@ -363,7 +363,8 @@ func wipCommit(wt, slug string) (string, error) {
 // syncWithBase merges the base branch into the worktree's branch if the
 // branch is behind it. It returns a description of what it merged (or ""
 // if already up to date). On a conflict it aborts the merge, leaving the
-// worktree as it was, and returns a markdown note for the human instead.
+// worktree as it was, and returns a markdown note for the human instead,
+// ending with the event (retry) that sends the item back.
 func syncWithBase(wt, base, branch, retry string) (merged, conflict string, err error) {
 	if _, err := git(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); err != nil {
 		return "", "", fmt.Errorf("base branch %q does not exist (set `base:` in the frontmatter)", base)
@@ -398,7 +399,7 @@ func syncWithBase(wt, base, branch, retry string) (merged, conflict string, err 
 	}
 	fmt.Fprintf(&b, "\nCommits on `%s` not yet on the branch (newest first, up to 20):\n\n```text\n%s\n```\n\n", base, commits)
 	fmt.Fprintf(&b, "tick aborted the merge, so the worktree is as it was and the agent did not run. To resolve it:\n\n")
-	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\nThen move this file back to %s.", wt, base, retry)
+	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\nThen add `tx: %s` at the end of this file.", wt, base, retry)
 	return "", b.String(), nil
 }
 

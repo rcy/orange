@@ -40,12 +40,12 @@ func (q queue) commitItem(name string) (err error) {
 		}
 		body := blockedBody
 		if body == "" {
-			body = fmt.Sprintf("tick could not merge this item: %v\n\nFix it, then move this file back to %s.", err, folder(q.accepted))
+			body = fmt.Sprintf("tick could not merge this item: %v\n\nFix it, then add `tx: retry` at the end of this file.", err)
 		}
 		if apErr := appendSection(item, blockedHeading, body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}
-		if mvErr := os.Rename(item, filepath.Join(q.mergeBlocked, name)); mvErr != nil {
+		if _, mvErr := q.fire(item, "blocked"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
 		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
@@ -107,7 +107,7 @@ func (q queue) commitItem(name string) (err error) {
 
 	// 1. Bring the branch up to date with the base, in the worktree.
 	if haveWorktree {
-		synced, conflict, err := syncWithBase(wt, base, branch, folder(q.accepted))
+		synced, conflict, err := syncWithBase(wt, base, branch, "retry")
 		if err != nil {
 			return err
 		}
@@ -180,7 +180,7 @@ func (q queue) commitItem(name string) (err error) {
 	if err := appendSection(item, "Merged", body); err != nil {
 		return err
 	}
-	if err := os.Rename(item, filepath.Join(q.done, name)); err != nil {
+	if _, err := q.fire(item, "done"); err != nil {
 		return err
 	}
 	fmt.Printf("merged %s  (squashed %s into %s as %s)\n", name, branch, base, sha)

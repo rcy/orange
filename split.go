@@ -78,6 +78,9 @@ func parseSteps(path string) ([]step, error) {
 			steps = append(steps, step{Title: title})
 			continue
 		}
+		if isRecord(l) { // tx:/state: lines after the section
+			continue
+		}
 		body = append(body, l)
 	}
 	flush()
@@ -106,10 +109,14 @@ func formatSplit(reason string, steps []step) string {
 // itemBase is an item's name without ".md": what parent: and after: refer to.
 func itemBase(name string) string { return strings.TrimSuffix(filepath.Base(name), ".md") }
 
-// folders lists every queue folder that can hold items.
+// folders lists every queue folder that can hold items: one per workflow
+// state, in table order.
 func (q queue) folders() []string {
-	return []string{q.draft, q.ready, q.planning, q.planned, q.approved, q.split, q.hacking,
-		q.blocked, q.review, q.accepted, q.mergeBlocked, q.done}
+	dirs := make([]string, len(q.wf.States))
+	for i, s := range q.wf.States {
+		dirs[i] = q.dirOf(s.Name)
+	}
+	return dirs
 }
 
 // findItem returns the path of the item named base in any queue folder.
@@ -178,11 +185,11 @@ func (q queue) splitItem(name string) (err error) {
 		if err == nil {
 			return
 		}
-		body := fmt.Sprintf("tick could not split this item: %v\n\nFix it, then move this file back to %s.", err, folder(q.approved))
+		body := fmt.Sprintf("tick could not split this item: %v\n\nFix it, then add `tx: retry` at the end of this file.", err)
 		if apErr := appendSection(item, "Blocked", body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}
-		if mvErr := os.Rename(item, filepath.Join(q.blocked, name)); mvErr != nil {
+		if _, mvErr := q.fire(item, "fail"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
 		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
@@ -235,6 +242,7 @@ func (q queue) splitItem(name string) (err error) {
 			}
 			fmt.Fprintf(&b, "%d. %s%s\n", j+1, t.Title, marker)
 		}
+		b.WriteString("\nstate: plan\n")
 		if err := os.WriteFile(filepath.Join(q.ready, children[i]+".md"), []byte(b.String()), 0o644); err != nil {
 			return err
 		}
@@ -274,7 +282,7 @@ func (q queue) splitItem(name string) (err error) {
 	if err := appendSection(item, "Split into", b.String()); err != nil {
 		return err
 	}
-	if err := os.Rename(item, filepath.Join(q.split, name)); err != nil {
+	if _, err := q.fire(item, "split"); err != nil {
 		return err
 	}
 	fmt.Printf("split %s into %d steps (first: %s)\n", name, len(steps), children[0])
@@ -282,7 +290,7 @@ func (q queue) splitItem(name string) (err error) {
 }
 
 // itemRequest returns the item's body before its first "## " heading,
-// without the frontmatter: the original request.
+// without the frontmatter or tx:/state: records: the original request.
 func itemRequest(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -300,6 +308,9 @@ func itemRequest(path string) string {
 		if strings.HasPrefix(lines[i], "## ") {
 			break
 		}
+		if isRecord(lines[i]) {
+			continue
+		}
 		out = append(out, lines[i])
 	}
 	return strings.TrimSpace(strings.Join(out, "\n"))
@@ -316,47 +327,42 @@ func quote(text string) string {
 
 var squashedLine = regexp.MustCompile("as `([0-9a-f]{4,})`: (.*)$")
 
-// finishParents moves each parent in 4--split/ whose children are all in
-// A--done/ there too, with a summary of what landed.
-func (q queue) finishParents() {
-	for _, path := range mdFiles(q.split) {
-		name := filepath.Base(path)
-		kids := q.childrenOf(itemBase(name))
-		if len(kids) == 0 {
-			fmt.Fprintf(os.Stderr, "WARNING %s is in %s but has no children\n", name, folder(q.split))
-			continue
+// finishParent moves a parent in 4--split/ whose children are all in
+// A--done/ there too (event done), with a summary of what landed. Problems
+// are warnings, not failures: the parent just waits.
+func (q queue) finishParent(path string) error {
+	name := filepath.Base(path)
+	kids := q.childrenOf(itemBase(name))
+	if len(kids) == 0 {
+		fmt.Fprintf(os.Stderr, "WARNING %s is in %s but has no children\n", name, folder(q.split))
+		return nil
+	}
+	var b strings.Builder
+	for _, k := range kids {
+		if filepath.Dir(k) != q.done {
+			return nil
 		}
-		var b strings.Builder
-		done := true
-		for _, k := range kids {
-			if filepath.Dir(k) != q.done {
-				done = false
-				break
-			}
-			line := "- `" + itemBase(k) + "`"
-			if data, err := os.ReadFile(k); err == nil {
-				for _, l := range strings.Split(string(data), "\n") {
-					if m := squashedLine.FindStringSubmatch(l); m != nil {
-						line = fmt.Sprintf("- `%s`: `%s` %s", itemBase(k), m[1], m[2])
-					}
+		line := "- `" + itemBase(k) + "`"
+		if data, err := os.ReadFile(k); err == nil {
+			for _, l := range strings.Split(string(data), "\n") {
+				if m := squashedLine.FindStringSubmatch(l); m != nil {
+					line = fmt.Sprintf("- `%s`: `%s` %s", itemBase(k), m[1], m[2])
 				}
 			}
-			b.WriteString(line + "\n")
 		}
-		if !done {
-			continue
-		}
-		body := fmt.Sprintf("All %d steps have landed:\n\n%s", len(kids), b.String())
-		if err := appendSection(path, "Done", body); err != nil {
-			fmt.Fprintf(os.Stderr, "WARNING %s: %v\n", name, err)
-			continue
-		}
-		if err := os.Rename(path, filepath.Join(q.done, name)); err != nil {
-			fmt.Fprintf(os.Stderr, "WARNING %s: %v\n", name, err)
-			continue
-		}
-		fmt.Printf("finished %s (all %d steps merged)\n", name, len(kids))
+		b.WriteString(line + "\n")
 	}
+	body := fmt.Sprintf("All %d steps have landed:\n\n%s", len(kids), b.String())
+	if err := appendSection(path, "Done", body); err != nil {
+		fmt.Fprintf(os.Stderr, "WARNING %s: %v\n", name, err)
+		return nil
+	}
+	if _, err := q.fire(path, "done"); err != nil {
+		fmt.Fprintf(os.Stderr, "WARNING %s: %v\n", name, err)
+		return nil
+	}
+	fmt.Printf("finished %s (all %d steps merged)\n", name, len(kids))
+	return nil
 }
 
 // stuckChild returns the first child of a split parent that's waiting in a

@@ -8,34 +8,48 @@
 //	orange new    open $EDITOR for a description of the work, then save it
 //	              as 0-draft/N-slug.md (N is the next item number; Claude
 //	              names the slug)
-//	orange run   process every item waiting in 1-plan/, 4-build/ and
-//	              8-merge/, then exit
+//	orange run    apply the events you added (tx: lines), then process every
+//	              item waiting in 1-plan/, 4-build/ and 8-merge/, then exit
 //
-// The queue folders live in .orange/:
+// The queue is a state machine (see workflow.go). Each state is a folder in
+// .orange/, and an item moves between states only through an event. Both
+// are recorded at the end of the item:
+//
+//	tx: approve
+//	state: build
+//
+// To move an item, add "tx: <event>" as its last line; the next 'orange run'
+// looks up the event in the item's current state, appends "state: <new>",
+// and moves the file. tick records its own moves the same way, so each item
+// keeps its history. Moving a file by hand still works (the folder is the
+// item's state), but leaves no record.
 //
 // Folder names say who acts next: CAPITALS are your turn, a double dash
-// (--) is tick's (never put files there), and single-dash lowercase folders
-// are where you move work in.
+// (--) is tick's, and single-dash lowercase folders are tick's inbox.
 //
 // Plan stage:
 //
-//	0-draft/          you write here; tick never looks at it
-//	1-plan/           you move a file here to have it planned
-//	2--planning/      tick: Claude is planning it in the item's worktree
-//	3-PLAN-REVIEW/    your turn: review the appended plan
+//	0-draft/          you write here; tx: start sends it to 1-plan/
+//	1-plan/           tick claims it (start)
+//	2--planning/      tick: Claude is planning it in the item's worktree;
+//	                  done (to review) or fail (back to 1-plan/)
+//	3-PLAN-REVIEW/    your turn: tx: approve, or add ## Feedback and tx: revise
 //
 // Build stage:
 //
-//	4-build/          you move a reviewed plan here to have it built
+//	4-build/          tick claims a plan (start), or splits a split (split)
 //	4--split/         tick: an approved split waits here until its steps land
-//	5--building/      tick: Claude is implementing it in the worktree
-//	6-BUILD-BLOCKED/  your turn: questions, a failed run, or a merge conflict
-//	7-BUILD-REVIEW/   your turn: implemented and committed on the item's branch
+//	5--building/      tick: Claude is implementing it in the worktree;
+//	                  done (to review) or blocked
+//	6-BUILD-BLOCKED/  your turn: questions, a failed run, or a merge conflict;
+//	                  tx: retry
+//	7-BUILD-REVIEW/   your turn: implemented and committed on the item's
+//	                  branch; tx: approve to merge, or tx: revise
 //
 // Merge stage (no agent):
 //
-//	8-merge/          you move reviewed work here to land it on main
-//	9-MERGE-BLOCKED/  your turn: the merge couldn't go ahead safely
+//	8-merge/          tick lands it on main: done, or blocked
+//	9-MERGE-BLOCKED/  your turn: the merge couldn't go ahead safely; tx: retry
 //	A--done/          tick: squashed into main; worktree and branch removed
 //
 // Each item is a markdown file whose frontmatter names the target repo, and
@@ -79,27 +93,31 @@ type queue struct {
 
 	logDir                         string
 	planPromptFile, implPromptFile string
+
+	wf workflow // the states (folders) and the events that move items between them
 }
 
 func newQueue(dir string) queue {
-	return queue{
+	q := queue{
 		root:           dir,
-		draft:          filepath.Join(dir, "0-draft"),
-		ready:          filepath.Join(dir, "1-plan"),
-		planning:       filepath.Join(dir, "2--planning"),
-		planned:        filepath.Join(dir, "3-PLAN-REVIEW"),
-		approved:       filepath.Join(dir, "4-build"),
-		split:          filepath.Join(dir, "4--split"),
-		hacking:        filepath.Join(dir, "5--building"),
-		blocked:        filepath.Join(dir, "6-BUILD-BLOCKED"),
-		review:         filepath.Join(dir, "7-BUILD-REVIEW"),
-		accepted:       filepath.Join(dir, "8-merge"),
-		mergeBlocked:   filepath.Join(dir, "9-MERGE-BLOCKED"),
-		done:           filepath.Join(dir, "A--done"),
+		wf:             defaultWorkflow,
 		logDir:         filepath.Join(dir, "logs"),
 		planPromptFile: filepath.Join(dir, "prompts", "plan.md"),
 		implPromptFile: filepath.Join(dir, "prompts", "implement.md"),
 	}
+	q.draft = q.dirOf("draft")
+	q.ready = q.dirOf("plan")
+	q.planning = q.dirOf("planning")
+	q.planned = q.dirOf("plan-review")
+	q.approved = q.dirOf("build")
+	q.split = q.dirOf("split")
+	q.hacking = q.dirOf("building")
+	q.blocked = q.dirOf("build-blocked")
+	q.review = q.dirOf("build-review")
+	q.accepted = q.dirOf("merge")
+	q.mergeBlocked = q.dirOf("merge-blocked")
+	q.done = q.dirOf("done")
+	return q
 }
 
 // queueDirName is the queue directory `orange init` creates.
@@ -159,8 +177,8 @@ func runInit(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("queue ready in %s\n", dir)
-	fmt.Printf("write items in %s, move them to %s, then 'orange run'\n",
-		folder(newQueue(dir).draft), folder(newQueue(dir).ready))
+	fmt.Printf("write items in %s, add 'tx: start' at the end of one, then 'orange run'\n",
+		folder(newQueue(dir).draft))
 }
 
 // initQueue creates the queue in parent/.orange and returns its path. parent
@@ -259,67 +277,73 @@ func runQueue(args []string) {
 		fatalf("%v", err)
 	}
 
-	failures := 0
+	// Apply the events you added (tx: lines) first, so an item you approved
+	// is picked up by its stage in this same run.
+	failures := q.advance()
 
-	// Plan stage. Snapshot the queue up front so each item is processed at
-	// most once per run.
-	paths := mdFiles(q.ready)
-	if len(paths) == 0 {
-		fmt.Println("no items in", q.ready)
+	// Then each state tick owns gets its stage, in order. Each stage
+	// snapshots its folder up front so an item is processed at most once
+	// per run.
+	stages := []struct {
+		state      string
+		act        func(path string) error
+		quietEmpty bool
+	}{
+		// Plan stage.
+		{state: "plan", act: func(path string) error {
+			name := filepath.Base(path)
+			if dep := q.waitingOn(path); dep != "" {
+				fmt.Printf("holding %s until %s is done\n", name, dep)
+				return nil
+			}
+			claimed, err := q.fire(path, "start")
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "FAILED %s: could not claim it: %v\n", name, err)
+				return err
+			}
+			return q.planItem(name, string(planPrompt), q.splitDepth(claimed) < maxSplitDepth)
+		}},
+		// Implement stage.
+		{state: "build", act: func(path string) error {
+			name := filepath.Base(path)
+			if dep := q.waitingOn(path); dep != "" {
+				fmt.Printf("holding %s until %s is done\n", name, dep)
+				return nil
+			}
+			if latestPlanKind(path) == "split" {
+				// An approved split: create the children; the parent never builds.
+				return q.splitItem(name)
+			}
+			if _, err := q.fire(path, "start"); err != nil {
+				fmt.Fprintf(os.Stderr, "FAILED %s: could not claim it: %v\n", name, err)
+				return err
+			}
+			return q.implementItem(name, string(implPrompt), *budget)
+		}},
+		// Merge stage.
+		{state: "merge", act: func(path string) error {
+			return q.commitItem(filepath.Base(path))
+		}},
+		// Split parents whose last child just landed are done too.
+		{state: "split", act: q.finishParent, quietEmpty: true},
 	}
-	for _, path := range paths {
-		name := filepath.Base(path)
-		if dep := q.waitingOn(path); dep != "" {
-			fmt.Printf("holding %s until %s is done\n", name, dep)
-			continue
+	for _, st := range stages {
+		dir := q.dirOf(st.state)
+		paths := mdFiles(dir)
+		if len(paths) == 0 && !st.quietEmpty {
+			fmt.Println("no items in", dir)
 		}
-		if err := os.Rename(path, filepath.Join(q.planning, name)); err != nil { // claim it
-			continue
-		}
-		if err := q.planItem(name, string(planPrompt), q.splitDepth(filepath.Join(q.planning, name)) < maxSplitDepth); err != nil {
-			failures++
-		}
-	}
-
-	// Implement stage.
-	paths = mdFiles(q.approved)
-	if len(paths) == 0 {
-		fmt.Println("no items in", q.approved)
-	}
-	for _, path := range paths {
-		name := filepath.Base(path)
-		if dep := q.waitingOn(path); dep != "" {
-			fmt.Printf("holding %s until %s is done\n", name, dep)
-			continue
-		}
-		if latestPlanKind(path) == "split" {
-			// An approved split: create the children; the parent never builds.
-			if err := q.splitItem(name); err != nil {
+		for _, path := range paths {
+			if ev, _ := pendingTx(path); ev != "" {
+				// advance already reported why it couldn't be applied.
+				fmt.Printf("skipping %s: its tx: %s was not applied\n", filepath.Base(path), ev)
+				continue
+			}
+			if err := st.act(path); err != nil {
 				failures++
 			}
-			continue
-		}
-		if err := os.Rename(path, filepath.Join(q.hacking, name)); err != nil { // claim it
-			continue
-		}
-		if err := q.implementItem(name, string(implPrompt), *budget); err != nil {
-			failures++
 		}
 	}
-
-	// Merge stage.
-	paths = mdFiles(q.accepted)
-	if len(paths) == 0 {
-		fmt.Println("no items in", q.accepted)
-	}
-	for _, path := range paths {
-		if err := q.commitItem(filepath.Base(path)); err != nil {
-			failures++
-		}
-	}
-
-	// Split parents whose last child just landed are done too.
-	q.finishParents()
 
 	q.printWaiting()
 
@@ -346,17 +370,24 @@ func waitingBlock(lines []string) string {
 
 // waitingLines returns one "/full/path:LINE: folder: what to do" line per
 // item waiting on a human, plus split parents with a stuck child.
+// An item ending in a tx: line that isn't valid in its state is listed too,
+// at that line.
 func (q queue) waitingLines() []string {
-	folders := []struct{ dir, why string }{
-		{q.planned, "review the plan"},
-		{q.blocked, "answer the questions"},
-		{q.review, "review the branch"},
-		{q.mergeBlocked, "fix the merge"},
-	}
 	var lines []string
-	for _, f := range folders {
-		for _, p := range mdFiles(f.dir) {
-			lines = append(lines, fmt.Sprintf("%s:%d: %s: %s", p, lastHeadingLine(p), filepath.Base(f.dir), f.why))
+	for _, s := range q.wf.States {
+		dir := q.dirOf(s.Name)
+		for _, p := range mdFiles(dir) {
+			if ev, line := pendingTx(p); ev != "" {
+				if _, ok := q.wf.next(s.Name, ev); !ok {
+					lines = append(lines, fmt.Sprintf("%s:%d: %s: unknown event %q in %s; use %s",
+						p, line, filepath.Base(dir), ev, s.Name, q.wf.eventsHint(s.Name)))
+					continue
+				}
+			}
+			if s.Hint != "" {
+				lines = append(lines, fmt.Sprintf("%s:%d: %s: %s, then add %s",
+					p, lastHeadingLine(p), filepath.Base(dir), s.Hint, q.wf.eventsHint(s.Name)))
+			}
 		}
 	}
 	// A split parent is tick's, but a stuck child stalls the whole job.
@@ -385,12 +416,7 @@ func lastHeadingLine(path string) int {
 }
 
 func (q queue) setup() error {
-	for _, d := range []string{
-		q.draft, q.ready, q.planning, q.planned,
-		q.approved, q.split, q.hacking, q.blocked, q.review,
-		q.accepted, q.mergeBlocked, q.done,
-		q.logDir, filepath.Dir(q.planPromptFile),
-	} {
+	for _, d := range append(q.folders(), q.logDir, filepath.Dir(q.planPromptFile)) {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}

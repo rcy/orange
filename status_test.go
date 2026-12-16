@@ -45,7 +45,7 @@ func TestWriteStatus(t *testing.T) {
 		t.Errorf("empty folder listed:\n%s", out)
 	}
 	if !strings.Contains(out, "1 item(s) waiting for you:") ||
-		!strings.Contains(out, filepath.Join(q.review, "4-d.md")+":1: 7-BUILD-REVIEW: review the branch") {
+		!strings.Contains(out, filepath.Join(q.review, "4-d.md")+":1: 7-BUILD-REVIEW: review the branch, then add tx: approve or tx: revise") {
 		t.Errorf("review item not in waiting section:\n%s", out)
 	}
 	for _, l := range strings.Split(out, "\n") {

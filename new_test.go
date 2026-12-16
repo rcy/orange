@@ -97,7 +97,7 @@ func TestNewItem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != "Fix the login page\n\nIt is broken.\n" {
+	if string(data) != "Fix the login page\n\nIt is broken.\n\nstate: draft\n" {
 		t.Fatalf("content = %q", data)
 	}
 

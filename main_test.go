@@ -289,7 +289,7 @@ ok
 }
 
 func TestLatestPlanKindAndRequest(t *testing.T) {
-	item := writeItem(t, "---\nrepo: /x\n---\nThe request.\n\nMore.\n\n## Split (1)\n\nr\n\n## Feedback\n\nno\n\n## Plan (2)\n\nplan\n")
+	item := writeItem(t, "---\nrepo: /x\n---\nThe request.\n\nMore.\n\nstate: draft\ntx: start\nstate: plan\n\n## Split (1)\n\nr\n\n## Feedback\n\nno\n\n## Plan (2)\n\nplan\n")
 	if k := latestPlanKind(item); k != "plan" {
 		t.Fatalf("latestPlanKind = %q, want plan (latest wins)", k)
 	}

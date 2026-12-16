@@ -88,7 +88,7 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 		if err == nil {
 			return
 		}
-		if mvErr := os.Rename(item, filepath.Join(q.ready, name)); mvErr != nil {
+		if _, mvErr := q.fire(item, "fail"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not requeue: %v)", err, mvErr)
 		}
 		msg := fmt.Sprintf("FAILED %s: %v", name, err)
@@ -214,7 +214,7 @@ func (q queue) planItem(name, prompt string, maySplit bool) (err error) {
 	default:
 		return fmt.Errorf("unknown kind %q from the planner", res.Kind)
 	}
-	if err := os.Rename(item, filepath.Join(q.planned, name)); err != nil {
+	if _, err := q.fire(item, "done"); err != nil {
 		return err
 	}
 	fmt.Printf("planned  %s  (%s; log: %s)\n", name, res.Kind, logPath)

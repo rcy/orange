@@ -147,7 +147,7 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.WriteString(desc + "\n"); err != nil {
+	if _, err := f.WriteString(desc + "\n\nstate: draft\n"); err != nil {
 		f.Close()
 		return "", err
 	}

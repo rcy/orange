@@ -1,13 +1,15 @@
-// Orange queue: folders are states, moving a file is a transition.
+// Orange queue: folders are states, events move items between them.
+// Edge labels are event names (the "tx: <event>" line recorded in the item);
+// the table itself is defaultWorkflow in workflow.go.
 // Render: dot -Tsvg states.dot -o states.svg
 //
 // Node style  = who owns the folder:
 //   CAPITALS (red, bold)    waiting for me (tick's "waiting for you" list)
-//   x-name   (blue)         I drop work here, tick picks it up
-//   x--name  (gray, dashed) tick-owned, I never put files here
-// Edge style  = who moves the file:
+//   x-name   (blue)         tick's inbox: it picks work up from here
+//   x--name  (gray, dashed) tick-owned, work in progress
+// Edge style  = who fires the event:
 //   solid black  tick
-//   bold green   me
+//   bold green   me (add "tx: <event>" at the end of the item)
 digraph orange {
   rankdir=LR;
   node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11];
@@ -27,31 +29,31 @@ digraph orange {
   mergeBlocked [label="9-MERGE-BLOCKED",                    fillcolor="#ffd6d6", penwidth=2];
   done         [label="A--done\nsquashed into main",        fillcolor="#d4edda", style="rounded,filled,dashed"];
 
-  // human moves
+  // my events
   edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
-  draft        -> plan        [label="request ready"];
-  planReview   -> build       [label="approve plan / split"];
-  planReview   -> plan        [label="## Feedback\n(revise)"];
-  buildBlocked -> build       [label="## Answers /\nresolve conflict"];
-  buildReview  -> build       [label="## Feedback"];
-  buildReview  -> merge       [label="accept"];
-  mergeBlocked -> merge       [label="fix cause, retry"];
+  draft        -> plan        [label="start"];
+  planReview   -> build       [label="approve"];
+  planReview   -> plan        [label="revise\n(after ## Feedback)"];
+  buildBlocked -> build       [label="retry\n(after ## Answers /\nresolving a conflict)"];
+  buildReview  -> build       [label="revise\n(after ## Feedback)"];
+  buildReview  -> merge       [label="approve"];
+  mergeBlocked -> merge       [label="retry\n(after fixing the cause)"];
 
-  // tick moves
+  // tick's events
   edge [color="black", fontcolor="black", penwidth=1];
-  plan         -> planning    [label="claim\n(after: dep done)"];
-  planning     -> planReview  [label="## Plan or ## Split"];
-  planning     -> plan        [label="plan failed\n(requeue)", style=dashed];
-  build        -> building    [label="claim (plan)"];
-  build        -> split       [label="latest is ## Split:\nchildren created"];
-  build        -> buildBlocked [label="split failed", style=dashed];
-  building     -> buildReview [label="done, tests pass,\ncommitted"];
-  building     -> buildBlocked [label="blocked / failed /\nmerge conflict", style=dashed];
-  merge        -> done        [label="sync, test, squash,\nclean up"];
-  merge        -> mergeBlocked [label="unsafe / conflict /\ntests fail", style=dashed];
-  split        -> done        [label="all children\nin A--done"];
+  plan         -> planning    [label="start\n(claim, after: dep done)"];
+  planning     -> planReview  [label="done\n(## Plan or ## Split)"];
+  planning     -> plan        [label="fail\n(requeue)", style=dashed];
+  build        -> building    [label="start\n(claim a plan)"];
+  build        -> split       [label="split\n(children created)"];
+  build        -> buildBlocked [label="fail\n(split failed)", style=dashed];
+  building     -> buildReview [label="done\n(tests pass, committed)"];
+  building     -> buildBlocked [label="blocked\n(questions / failed /\nmerge conflict)", style=dashed];
+  merge        -> done        [label="done\n(sync, test, squash,\nclean up)"];
+  merge        -> mergeBlocked [label="blocked\n(unsafe / conflict /\ntests fail)", style=dashed];
+  split        -> done        [label="done\n(all children\nin A--done)"];
 
-  // a split spawns child items (not a move: new files)
+  // a split spawns child items (not an event: new files, state: plan)
   edge [color="#1565c0", fontcolor="#1565c0", style=dotted, penwidth=1.5];
   build        -> plan        [label="spawn step items\n(parent:, after:)", constraint=false];
 
