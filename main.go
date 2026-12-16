@@ -116,6 +116,8 @@ const usage = `usage:
 `
 
 func main() {
+	os.Unsetenv("ANTHROPIC_API_KEY") // force claude.ai login
+
 	if len(os.Args) < 2 {
 		runStatus(nil)
 		return
