@@ -281,8 +281,18 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 	// The merge stage uses this line as the squash commit's subject.
 	committed = "Commit message: " + msg + "\n\n" + committed
 
-	body := fmt.Sprintf("%s\n\n%s\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`",
-		strings.TrimSpace(res.Summary), committed, wt, testCmd, ev.TotalCostUSD, logPath)
+	// A reviewable patch of the whole branch. Failing to write it doesn't
+	// block the item: the work is committed and tested, and the worktree is
+	// still there to look at.
+	diffPath := diffPathFor(q.logDir, name)
+	diffLink := "`" + diffPath + "`"
+	if err := writeBranchDiff(wt, base, diffPath); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not write the diff for %s: %v\n", name, err)
+		diffLink = fmt.Sprintf("(could not write: %v)", err)
+	}
+
+	body := fmt.Sprintf("%s\n\n%s\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`\nDiff: %s",
+		strings.TrimSpace(res.Summary), committed, wt, testCmd, ev.TotalCostUSD, logPath, diffLink)
 	if err := appendSection(item, "Implemented", body); err != nil {
 		return err
 	}
@@ -291,6 +301,23 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 	}
 	fmt.Printf("implemented %s  (branch %s)\n", name, branch)
 	return nil
+}
+
+// writeBranchDiff saves `git diff <base> HEAD` in the worktree to path (the
+// same range as the branch's file list). It runs git directly rather than
+// through git(), which trims the patch's trailing newline. Binary files show
+// as "Binary files differ": the diff is for reading, not applying. Nothing is
+// written if git fails.
+func writeBranchDiff(wt, base, path string) error {
+	out, err := exec.Command("git", "-C", wt, "diff", "--no-color", "--no-ext-diff", base, "HEAD").Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return fmt.Errorf("git diff %s HEAD: %w: %s", base, err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return fmt.Errorf("git diff %s HEAD: %w", base, err)
+	}
+	return os.WriteFile(path, out, 0o644)
 }
 
 // Worktrees live inside the target repo, in this directory at its top level.

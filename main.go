@@ -41,7 +41,8 @@
 //	build-blocked  your turn: questions, a failed run, or a merge conflict;
 //	               tx: retry
 //	build-review   your turn: implemented and committed on the item's
-//	               branch; tx: approve to merge, or tx: revise
+//	               branch; the Implemented note links to a diff of the
+//	               branch in logs/; tx: approve to merge, or tx: revise
 //	merge          tick lands it on main (no agent): done, or blocked
 //	merge-blocked  your turn: the merge couldn't go ahead safely; tx: retry
 //	done           squashed into main; worktree and branch removed; the

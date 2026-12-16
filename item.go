@@ -132,6 +132,16 @@ func git(dir string, args ...string) (string, error) {
 }
 
 func logPathFor(dir, name, stage string) string {
+	return stampedPath(dir, name, stage, ".jsonl")
+}
+
+// diffPathFor is where a build-review run saves the branch's diff.
+func diffPathFor(dir, name string) string {
+	return stampedPath(dir, name, "review", ".diff")
+}
+
+// stampedPath returns <dir>/<name without .md>-<stage>-<timestamp><ext>.
+func stampedPath(dir, name, stage, ext string) string {
 	stamp := time.Now().Format("20060102-150405")
-	return fmt.Sprintf("%s/%s-%s-%s.jsonl", dir, strings.TrimSuffix(name, ".md"), stage, stamp)
+	return fmt.Sprintf("%s/%s-%s-%s%s", dir, strings.TrimSuffix(name, ".md"), stage, stamp, ext)
 }

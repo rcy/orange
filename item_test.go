@@ -7,6 +7,21 @@ import (
 	"testing"
 )
 
+func TestDiffPathFor(t *testing.T) {
+	p := diffPathFor("/q/logs", "12-thing.md")
+	if filepath.Dir(p) != "/q/logs" {
+		t.Errorf("dir = %q, want /q/logs", filepath.Dir(p))
+	}
+	base := filepath.Base(p)
+	if !strings.HasPrefix(base, "12-thing-review-") || !strings.HasSuffix(base, ".diff") || strings.Contains(base, ".md") {
+		t.Errorf("name = %q, want 12-thing-review-<stamp>.diff", base)
+	}
+	stamp := strings.TrimSuffix(strings.TrimPrefix(base, "12-thing-review-"), ".diff")
+	if len(stamp) != len("20060102-150405") {
+		t.Errorf("stamp = %q, want YYYYMMDD-HHMMSS", stamp)
+	}
+}
+
 func TestSetFrontmatter(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{"body\n", "---\nstate: plan\n---\nbody\n"},
