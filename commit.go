@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"orange/internal/gitutil"
 )
 
 const defaultBase = "main"
@@ -63,18 +65,18 @@ func (q queue) commitItem(item string) (err error) {
 	if base == "" {
 		base = defaultBase
 	}
-	top, err := git(repo, "rev-parse", "--show-toplevel")
+	top, err := gitutil.Run(repo, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return err
 	}
 	slug := slugFor(name)
 	branch := "orange/" + slug
-	wt, err := worktreePath(repo, slug)
+	wt, err := gitutil.WorktreePath(repo, slug)
 	if err != nil {
 		return err
 	}
 
-	if _, err := git(top, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+	if _, err := gitutil.Run(top, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
 		return fmt.Errorf("branch %s does not exist", branch)
 	}
 
@@ -82,7 +84,7 @@ func (q queue) commitItem(item string) (err error) {
 	_, statErr := os.Stat(wt)
 	haveWorktree := statErr == nil
 	if haveWorktree {
-		dirty, err := git(wt, "status", "--porcelain")
+		dirty, err := gitutil.Run(wt, "status", "--porcelain")
 		if err != nil {
 			return err
 		}
@@ -93,11 +95,11 @@ func (q queue) commitItem(item string) (err error) {
 
 	// Your checkout must be on the base branch, with tracked files clean.
 	// (Untracked files are fine; git refuses the merge if it would overwrite one.)
-	current, err := git(top, "symbolic-ref", "--quiet", "--short", "HEAD")
+	current, err := gitutil.Run(top, "symbolic-ref", "--quiet", "--short", "HEAD")
 	if err != nil || current != base {
 		return fmt.Errorf("main checkout %s is on %q, not %q; check out %s there first", top, current, base, base)
 	}
-	dirty, err := git(top, "status", "--porcelain", "--untracked-files=no")
+	dirty, err := gitutil.Run(top, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
 	}
@@ -107,7 +109,7 @@ func (q queue) commitItem(item string) (err error) {
 
 	// 1. Bring the branch up to date with the base, in the worktree.
 	if haveWorktree {
-		synced, conflict, err := syncWithBase(wt, base, branch, "retry")
+		synced, conflict, err := gitutil.SyncWithBase(wt, base, branch, "retry")
 		if err != nil {
 			return err
 		}
@@ -120,7 +122,7 @@ func (q queue) commitItem(item string) (err error) {
 			fmt.Println(synced)
 			// This combination of code hasn't been tested yet.
 			if testCmd := fm["test"]; testCmd != "" {
-				if out, err := runTests(wt, testCmd); err != nil {
+				if out, err := gitutil.RunTests(wt, testCmd); err != nil {
 					return fmt.Errorf("after merging %s into %s, `%s` failed: %v\n\n```text\n%s\n```", base, branch, testCmd, err, tail(out, 60))
 				}
 			}
@@ -153,7 +155,7 @@ func (q queue) commitItem(item string) (err error) {
 		}
 		return fmt.Errorf("committing the squash failed (%s):\n\n```text\n%s\n```", undo, tail(string(out), 40))
 	}
-	sha, err := git(top, "rev-parse", "--short", "HEAD")
+	sha, err := gitutil.Run(top, "rev-parse", "--short", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -162,7 +164,7 @@ func (q queue) commitItem(item string) (err error) {
 	// 4. From here the commit is on main; cleanup problems are reported, not undone.
 	var notes []string
 	if haveWorktree {
-		if _, err := git(top, "worktree", "remove", wt); err != nil {
+		if _, err := gitutil.Run(top, "worktree", "remove", wt); err != nil {
 			notes = append(notes, fmt.Sprintf("Could not remove worktree `%s`: %v", wt, err))
 		} else {
 			notes = append(notes, fmt.Sprintf("Removed worktree `%s`.", wt))
@@ -170,7 +172,7 @@ func (q queue) commitItem(item string) (err error) {
 	}
 	if exec.Command("git", "-C", top, "diff", "--quiet", "HEAD", branch).Run() != nil {
 		notes = append(notes, fmt.Sprintf("Could not delete branch `%s`: %s's tree doesn't match it, so it was kept for you to check.", branch, base))
-	} else if _, err := git(top, "branch", "-D", branch); err != nil {
+	} else if _, err := gitutil.Run(top, "branch", "-D", branch); err != nil {
 		notes = append(notes, fmt.Sprintf("Could not delete branch `%s`: %v", branch, err))
 	} else {
 		notes = append(notes, fmt.Sprintf("Deleted branch `%s` (verified: %s's tree matches it).", branch, base))

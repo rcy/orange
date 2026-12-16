@@ -153,21 +153,6 @@ func TestSlugFor(t *testing.T) {
 	}
 }
 
-func TestEnsureLine(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "info", "exclude")
-	for i := 0; i < 2; i++ { // creates the file, then is a no-op
-		if err := ensureLine(p, "/.worktrees/"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	os.WriteFile(p, []byte("*.pyc"), 0o644) // no trailing newline
-	ensureLine(p, "/.worktrees/")
-	ensureLine(p, "/.worktrees/")
-	if got, _ := os.ReadFile(p); string(got) != "*.pyc\n/.worktrees/\n" {
-		t.Fatalf("got %q", got)
-	}
-}
-
 func TestSquashMessage(t *testing.T) {
 	item := writeItem(t, `---
 repo: /x

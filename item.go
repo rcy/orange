@@ -118,19 +118,6 @@ func appendSection(path, heading, body string) error {
 	return err
 }
 
-// git runs git in dir and returns its trimmed stdout.
-func git(dir string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(ee.Stderr)))
-		}
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
-	}
-	return strings.TrimRight(string(out), "\n"), nil
-}
-
 func logPathFor(dir, name, stage string) string {
 	return stampedPath(dir, name, stage, ".jsonl")
 }

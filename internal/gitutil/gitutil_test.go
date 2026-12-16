@@ -1,4 +1,4 @@
-package main
+package gitutil
 
 import (
 	"errors"
@@ -8,6 +8,39 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestRun(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	got, err := Run(dir, "rev-parse", "--is-inside-work-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "true" {
+		t.Errorf("got %q, want %q", got, "true")
+	}
+	_, err = Run(dir, "no-such-command")
+	if err == nil || !strings.HasPrefix(err.Error(), "git no-such-command") {
+		t.Errorf("bad command: got error %v", err)
+	}
+}
+
+func TestEnsureLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "info", "exclude")
+	for i := 0; i < 2; i++ { // creates the file, then is a no-op
+		if err := EnsureLine(p, "/.worktrees/"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(p, []byte("*.pyc"), 0o644) // no trailing newline
+	EnsureLine(p, "/.worktrees/")
+	EnsureLine(p, "/.worktrees/")
+	if got, _ := os.ReadFile(p); string(got) != "*.pyc\n/.worktrees/\n" {
+		t.Fatalf("got %q", got)
+	}
+}
 
 func TestWriteBranchDiff(t *testing.T) {
 	repo := t.TempDir()
@@ -36,7 +69,7 @@ func TestWriteBranchDiff(t *testing.T) {
 	run("commit", "-q", "-m", "change")
 
 	out := filepath.Join(t.TempDir(), "x.diff")
-	if err := writeBranchDiff(repo, "main", out); err != nil {
+	if err := WriteBranchDiff(repo, "main", out); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(out)
@@ -54,7 +87,7 @@ func TestWriteBranchDiff(t *testing.T) {
 	}
 
 	bad := filepath.Join(t.TempDir(), "bad.diff")
-	if err := writeBranchDiff(repo, "nope", bad); err == nil {
+	if err := WriteBranchDiff(repo, "nope", bad); err == nil {
 		t.Error("bad base: want an error")
 	}
 	if _, err := os.Stat(bad); !errors.Is(err, os.ErrNotExist) {

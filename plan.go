@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"orange/internal/agent"
+	"orange/internal/gitutil"
 )
 
 // The only tools the planner may have. The init event must match this.
@@ -127,11 +128,11 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 	// merge stage removes it. The planner never runs in your checkout.
 	slug := slugFor(name)
 	branch := "orange/" + slug
-	wt, err := worktreePath(repo, slug)
+	wt, err := gitutil.WorktreePath(repo, slug)
 	if err != nil {
 		return err
 	}
-	if err := ensureWorktree(repo, wt, branch); err != nil {
+	if err := gitutil.EnsureWorktree(repo, wt, branch); err != nil {
 		return err
 	}
 
@@ -141,15 +142,15 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 	// Tripwires: your checkout must not change at all. In the worktree,
 	// tracked files and HEAD must not change; untracked files (test output)
 	// are allowed.
-	before, err := git(repo, "status", "--porcelain")
+	before, err := gitutil.Run(repo, "status", "--porcelain")
 	if err != nil {
 		return err
 	}
-	wtBefore, err := git(wt, "status", "--porcelain", "--untracked-files=no")
+	wtBefore, err := gitutil.Run(wt, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
 	}
-	headBefore, err := git(wt, "rev-parse", "HEAD")
+	headBefore, err := gitutil.Run(wt, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -167,7 +168,7 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 	}.Start()
 
 	// The tripwire runs whatever happened to the agent.
-	after, err := git(repo, "status", "--porcelain")
+	after, err := gitutil.Run(repo, "status", "--porcelain")
 	if err != nil {
 		return err
 	}
@@ -175,7 +176,7 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 		fmt.Fprintf(os.Stderr, "git status before:\n%s\ngit status after:\n%s\n", before, after)
 		return errors.New("main checkout changed during planning")
 	}
-	wtAfter, err := git(wt, "status", "--porcelain", "--untracked-files=no")
+	wtAfter, err := gitutil.Run(wt, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return err
 	}
@@ -183,7 +184,7 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 		fmt.Fprintf(os.Stderr, "worktree status before:\n%s\nworktree status after:\n%s\n", wtBefore, wtAfter)
 		return errors.New("tracked files in the worktree changed during planning")
 	}
-	if headAfter, err := git(wt, "rev-parse", "HEAD"); err != nil || headAfter != headBefore {
+	if headAfter, err := gitutil.Run(wt, "rev-parse", "HEAD"); err != nil || headAfter != headBefore {
 		return errors.New("HEAD moved in the worktree during planning")
 	}
 	if runErr != nil {

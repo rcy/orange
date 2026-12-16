@@ -78,6 +78,7 @@ import (
 	"sort"
 	"strings"
 
+	"orange/internal/gitutil"
 	"orange/internal/workflow"
 )
 
@@ -169,7 +170,7 @@ func runInit(args []string) {
 // committed) so the queue's churn never shows up in `git status`, which
 // tick's planning tripwire watches.
 func initQueue(parent string) (string, error) {
-	top, err := git(parent, "rev-parse", "--show-toplevel")
+	top, err := gitutil.Run(parent, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", fmt.Errorf("%s is not inside a git repository; run 'git init' first", parent)
 	}
@@ -177,7 +178,7 @@ func initQueue(parent string) (string, error) {
 	if err := newQueue(dir).setup(); err != nil {
 		return "", err
 	}
-	exclude, err := git(parent, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	exclude, err := gitutil.Run(parent, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
 	if err != nil {
 		return "", err
 	}
@@ -191,7 +192,7 @@ func initQueue(parent string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := ensureLine(exclude, "/"+filepath.ToSlash(rel)+"/"); err != nil {
+	if err := gitutil.EnsureLine(exclude, "/"+filepath.ToSlash(rel)+"/"); err != nil {
 		return "", fmt.Errorf("adding %s to %s: %w", rel, exclude, err)
 	}
 	return dir, nil

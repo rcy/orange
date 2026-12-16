@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"orange/internal/gitutil"
 )
 
 // A split item may itself be split, down to this depth: a top-level item is
@@ -246,19 +248,19 @@ func (q queue) splitItem(item string) (err error) {
 	var notes []string
 	slug := slugFor(name)
 	branch := "orange/" + slug
-	if wt, err := worktreePath(repo, slug); err == nil {
+	if wt, err := gitutil.WorktreePath(repo, slug); err == nil {
 		if _, err := os.Stat(wt); err == nil {
-			if dirty, _ := git(wt, "status", "--porcelain", "--untracked-files=no"); dirty != "" {
+			if dirty, _ := gitutil.Run(wt, "status", "--porcelain", "--untracked-files=no"); dirty != "" {
 				notes = append(notes, fmt.Sprintf("Kept worktree `%s`: it has uncommitted changes to tracked files.", wt))
-			} else if _, err := git(repo, "worktree", "remove", "--force", wt); err != nil {
+			} else if _, err := gitutil.Run(repo, "worktree", "remove", "--force", wt); err != nil {
 				notes = append(notes, fmt.Sprintf("Could not remove worktree `%s`: %v", wt, err))
 			} else {
 				notes = append(notes, fmt.Sprintf("Removed the unused worktree `%s`.", wt))
 			}
 		}
 	}
-	if _, err := git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		if _, err := git(repo, "branch", "-d", branch); err != nil {
+	if _, err := gitutil.Run(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		if _, err := gitutil.Run(repo, "branch", "-d", branch); err != nil {
 			notes = append(notes, fmt.Sprintf("Kept branch `%s`: %v", branch, err))
 		} else {
 			notes = append(notes, fmt.Sprintf("Deleted the unused branch `%s`.", branch))
