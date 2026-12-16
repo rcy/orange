@@ -12,6 +12,7 @@ import (
 
 	"orange/internal/agent"
 	"orange/internal/gitutil"
+	"orange/internal/item"
 )
 
 // Built-in tools the implementer may have. Bash is limited by permission
@@ -68,8 +69,8 @@ type implementResult struct {
 // it commits on the item's branch and moves the item to build-review. If the
 // agent reports it is blocked, or anything fails, it appends a "Blocked"
 // section and moves the item to build-blocked, returning an error.
-func (q queue) implementItem(item, prompt, budget string) (err error) {
-	name := filepath.Base(item)
+func (q queue) implementItem(itemPath, prompt, budget string) (err error) {
+	name := filepath.Base(itemPath)
 	var (
 		logPath, wt, branch, slug string
 		blockedBody               string // set when the agent reports blocked, or on a merge conflict
@@ -96,20 +97,20 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 		if logPath != "" {
 			body += fmt.Sprintf("\nLog: `%s`", logPath)
 		}
-		if apErr := appendSection(item, blockedHeading, body); apErr != nil {
+		if apErr := item.AppendSection(itemPath, blockedHeading, body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}
-		if _, mvErr := q.fire(item, "blocked"); mvErr != nil {
+		if _, mvErr := q.fire(itemPath, "blocked"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
 		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
 	}()
 
-	fm, err := frontmatter(item)
+	fm, err := item.Frontmatter(itemPath)
 	if err != nil {
 		return err
 	}
-	repo, err := repoFor(item, q.defaultRepo())
+	repo, err := repoFor(itemPath, q.defaultRepo())
 	if err != nil {
 		return err
 	}
@@ -158,7 +159,7 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 		fmt.Println(synced)
 	}
 
-	logPath = logPathFor(q.logDir, name, "implement")
+	logPath = item.LogPathFor(q.logDir, name, "implement")
 	fmt.Printf("implementing %s in %s (branch %s)\n", name, wt, branch)
 
 	// Tripwires: the main checkout must not change, and the agent must not
@@ -178,7 +179,7 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 	allowed := []string{"Read", "Grep", "Glob", "Edit", "Write", fmt.Sprintf("Bash(%s:*)", testCmd), "Bash(rm:*)", "Bash(mv:*)", "Bash(mkdir:*)"}
 	ev, runErr := agent.Run{
 		Dir:       wt,
-		Stdin:     item,
+		Stdin:     itemPath,
 		Prompt:    prompt + "\nThe test command for this repository is:\n\n    " + testCmd + "\n",
 		LogPath:   logPath,
 		Tools:     implementTools,
@@ -283,7 +284,7 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 	// A reviewable patch of the whole branch. Failing to write it doesn't
 	// block the item: the work is committed and tested, and the worktree is
 	// still there to look at.
-	diffPath := diffPathFor(q.logDir, name)
+	diffPath := item.DiffPathFor(q.logDir, name)
 	diffLink := "`" + diffPath + "`"
 	if err := gitutil.WriteBranchDiff(wt, base, diffPath); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not write the diff for %s: %v\n", name, err)
@@ -292,10 +293,10 @@ func (q queue) implementItem(item, prompt, budget string) (err error) {
 
 	body := fmt.Sprintf("%s\n\n%s\n\nWorktree: `%s`\nTests: `%s` passed\nCost: $%.2f\nLog: `%s`\nDiff: %s",
 		strings.TrimSpace(res.Summary), committed, wt, testCmd, ev.TotalCostUSD, logPath, diffLink)
-	if err := appendSection(item, "Implemented", body); err != nil {
+	if err := item.AppendSection(itemPath, "Implemented", body); err != nil {
 		return err
 	}
-	if _, err := q.fire(item, "done"); err != nil {
+	if _, err := q.fire(itemPath, "done"); err != nil {
 		return err
 	}
 	fmt.Printf("implemented %s  (branch %s)\n", name, branch)

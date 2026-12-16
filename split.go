@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"orange/internal/gitutil"
+	"orange/internal/item"
 )
 
 // A split item may itself be split, down to this depth: a top-level item is
@@ -80,7 +81,7 @@ func parseSteps(path string) ([]step, error) {
 			steps = append(steps, step{Title: title})
 			continue
 		}
-		if isRecord(l) { // tx:/state: lines after the section
+		if item.IsRecord(l) { // tx:/state: lines after the section
 			continue
 		}
 		body = append(body, l)
@@ -129,7 +130,7 @@ func (q queue) findItem(base string) (string, bool) {
 // waitingOn returns the item this one must wait for (its `after:`), or ""
 // if it can go ahead because that item is in completed/.
 func (q queue) waitingOn(path string) string {
-	fm, err := frontmatter(path)
+	fm, err := item.Frontmatter(path)
 	if err != nil || fm["after"] == "" {
 		return ""
 	}
@@ -143,7 +144,7 @@ func (q queue) waitingOn(path string) string {
 func (q queue) splitDepth(path string) int {
 	depth := 0
 	for depth < 10 {
-		fm, err := frontmatter(path)
+		fm, err := item.Frontmatter(path)
 		if err != nil || fm["parent"] == "" {
 			break
 		}
@@ -166,7 +167,7 @@ func (q queue) lineageNumbers(path string) []string {
 		if m := itemNumber.FindStringSubmatch(filepath.Base(path)); m != nil {
 			nums = append(nums, m[1])
 		}
-		fm, err := frontmatter(path)
+		fm, err := item.Frontmatter(path)
 		if err != nil || fm["parent"] == "" {
 			break
 		}
@@ -183,8 +184,8 @@ func (q queue) lineageNumbers(path string) []string {
 func (q queue) childrenOf(base string) []string {
 	var kids []string
 	for _, dir := range q.itemDirs() {
-		for _, p := range mdFiles(dir) {
-			if fm, err := frontmatter(p); err == nil && fm["parent"] == base {
+		for _, p := range item.MdFiles(dir) {
+			if fm, err := item.Frontmatter(p); err == nil && fm["parent"] == base {
 				kids = append(kids, p)
 			}
 		}
@@ -197,31 +198,31 @@ func (q queue) childrenOf(base string) []string {
 // the parent's unused worktree and branch, and moves the parent to state
 // split. The parent itself never changes code. On failure the parent goes
 // to build-blocked with a note.
-func (q queue) splitItem(item string) (err error) {
-	name := filepath.Base(item)
+func (q queue) splitItem(itemPath string) (err error) {
+	name := filepath.Base(itemPath)
 	defer func() {
 		if err == nil {
 			return
 		}
 		body := fmt.Sprintf("tick could not split this item: %v\n\nFix it, then add `tx: retry` at the end of this file.", err)
-		if apErr := appendSection(item, "Blocked", body); apErr != nil {
+		if apErr := item.AppendSection(itemPath, "Blocked", body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}
-		if _, mvErr := q.fire(item, "fail"); mvErr != nil {
+		if _, mvErr := q.fire(itemPath, "fail"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
 		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
 	}()
 
-	fm, err := frontmatter(item)
+	fm, err := item.Frontmatter(itemPath)
 	if err != nil {
 		return err
 	}
-	repo, err := repoFor(item, q.defaultRepo())
+	repo, err := repoFor(itemPath, q.defaultRepo())
 	if err != nil {
 		return err
 	}
-	steps, err := parseSteps(item) // as the file is now, so hand edits count
+	steps, err := parseSteps(itemPath) // as the file is now, so hand edits count
 	if err != nil {
 		return err
 	}
@@ -233,7 +234,7 @@ func (q queue) splitItem(item string) (err error) {
 	parent := itemBase(name)
 	children := make([]string, len(steps))
 	n := q.nextItemNumber()
-	prefix := strings.Join(q.lineageNumbers(item), "-")
+	prefix := strings.Join(q.lineageNumbers(itemPath), "-")
 	for i, s := range steps {
 		title := shortSlug(s.Title, 40)
 		if title == "" {
@@ -249,7 +250,7 @@ func (q queue) splitItem(item string) (err error) {
 		}
 	}
 
-	request := itemRequest(item)
+	request := itemRequest(itemPath)
 	for i, s := range steps {
 		var b strings.Builder
 		b.WriteString("---\n")
@@ -272,7 +273,7 @@ func (q queue) splitItem(item string) (err error) {
 			}
 			fmt.Fprintf(&b, "%d. %s%s\n", j+1, t.Title, marker)
 		}
-		b.WriteString("\n" + stateLine("plan") + "\n")
+		b.WriteString("\n" + item.StateLine("plan") + "\n")
 		f, err := os.OpenFile(filepath.Join(q.root, children[i]+".md"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
@@ -317,10 +318,10 @@ func (q queue) splitItem(item string) (err error) {
 	if len(notes) > 0 {
 		b.WriteString("\n" + strings.Join(notes, "\n"))
 	}
-	if err := appendSection(item, "Split into", b.String()); err != nil {
+	if err := item.AppendSection(itemPath, "Split into", b.String()); err != nil {
 		return err
 	}
-	if _, err := q.fire(item, "split"); err != nil {
+	if _, err := q.fire(itemPath, "split"); err != nil {
 		return err
 	}
 	fmt.Printf("split %s into %d steps (first: %s)\n", name, len(steps), children[0])
@@ -346,7 +347,7 @@ func itemRequest(path string) string {
 		if strings.HasPrefix(lines[i], "## ") {
 			break
 		}
-		if isRecord(lines[i]) {
+		if item.IsRecord(lines[i]) {
 			continue
 		}
 		out = append(out, lines[i])
@@ -391,7 +392,7 @@ func (q queue) finishParent(path string) error {
 		b.WriteString(line + "\n")
 	}
 	body := fmt.Sprintf("All %d steps have landed:\n\n%s", len(kids), b.String())
-	if err := appendSection(path, "Done", body); err != nil {
+	if err := item.AppendSection(path, "Done", body); err != nil {
 		fmt.Fprintf(os.Stderr, "WARNING %s: %v\n", name, err)
 		return nil
 	}

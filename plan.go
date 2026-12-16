@@ -11,6 +11,7 @@ import (
 
 	"orange/internal/agent"
 	"orange/internal/gitutil"
+	"orange/internal/item"
 )
 
 // The only tools the planner may have. The init event must match this.
@@ -80,18 +81,18 @@ type planResult struct {
 	Steps  []step `json:"steps"`
 }
 
-// planItem plans one claimed item (in state planning) at item. On failure it
+// planItem plans one claimed item (in state planning) at itemPath. On failure it
 // sends the item back to plan, reports why, and returns the error.
 // maySplit says whether the planner may split the item (it's below
 // maxSplitDepth).
-func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
-	name := filepath.Base(item)
+func (q queue) planItem(itemPath, prompt string, maySplit bool) (err error) {
+	name := filepath.Base(itemPath)
 	var logPath string
 	defer func() {
 		if err == nil {
 			return
 		}
-		if _, mvErr := q.fire(item, "fail"); mvErr != nil {
+		if _, mvErr := q.fire(itemPath, "fail"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not requeue: %v)", err, mvErr)
 		}
 		msg := fmt.Sprintf("FAILED %s: %v", name, err)
@@ -101,11 +102,11 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 		fmt.Fprintln(os.Stderr, msg)
 	}()
 
-	fm, err := frontmatter(item)
+	fm, err := item.Frontmatter(itemPath)
 	if err != nil {
 		return err
 	}
-	repo, err := repoFor(item, q.defaultRepo())
+	repo, err := repoFor(itemPath, q.defaultRepo())
 	if err != nil {
 		return err
 	}
@@ -136,7 +137,7 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 		return err
 	}
 
-	logPath = logPathFor(q.logDir, name, "plan")
+	logPath = item.LogPathFor(q.logDir, name, "plan")
 	fmt.Printf("planning %s in %s (branch %s)\n", name, wt, branch)
 
 	// Tripwires: your checkout must not change at all. In the worktree,
@@ -157,7 +158,7 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 
 	result, runErr := agent.Run{
 		Dir:       wt,
-		Stdin:     item,
+		Stdin:     itemPath,
 		Prompt:    prompt,
 		LogPath:   logPath,
 		Tools:     tools,
@@ -201,7 +202,7 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 		if strings.TrimSpace(res.Plan) == "" {
 			return errors.New("empty plan")
 		}
-		if err := appendSection(item, "Plan", res.Plan); err != nil {
+		if err := item.AppendSection(itemPath, "Plan", res.Plan); err != nil {
 			return err
 		}
 	case "split":
@@ -211,13 +212,13 @@ func (q queue) planItem(item, prompt string, maySplit bool) (err error) {
 		if len(res.Steps) < 2 {
 			return fmt.Errorf("a split needs at least 2 steps, got %d", len(res.Steps))
 		}
-		if err := appendSection(item, "Split", formatSplit(res.Reason, res.Steps)); err != nil {
+		if err := item.AppendSection(itemPath, "Split", formatSplit(res.Reason, res.Steps)); err != nil {
 			return err
 		}
 	default:
 		return fmt.Errorf("unknown kind %q from the planner", res.Kind)
 	}
-	if _, err := q.fire(item, "done"); err != nil {
+	if _, err := q.fire(itemPath, "done"); err != nil {
 		return err
 	}
 	fmt.Printf("planned  %s  (%s; log: %s)\n", name, res.Kind, logPath)

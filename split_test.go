@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"orange/internal/item"
 )
 
 func splitParent(t *testing.T, path, repo, parent string, titles ...string) {
@@ -39,7 +41,7 @@ func TestSplitItemNaming(t *testing.T) {
 	want := []string{"10-5-add-a", "11-5-add-b", "12-5-add-c"}
 	for i, c := range want {
 		p := filepath.Join(q.root, c+".md")
-		fm, err := frontmatter(p)
+		fm, err := item.Frontmatter(p)
 		if err != nil {
 			t.Fatalf("child %s: %v", c, err)
 		}
@@ -71,7 +73,7 @@ func TestSplitItemNaming(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []string{"13-10-5-part-one", "14-10-5-part-two"} {
-		fm, err := frontmatter(filepath.Join(q.root, c+".md"))
+		fm, err := item.Frontmatter(filepath.Join(q.root, c+".md"))
 		if err != nil {
 			t.Fatalf("grandchild %s: %v", c, err)
 		}

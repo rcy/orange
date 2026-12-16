@@ -16,8 +16,8 @@ func statusOf(q queue) string {
 	return b.String()
 }
 
-// item writes an item in state at path.
-func item(t *testing.T, path, state string) {
+// writeStateItem writes an item in state at path.
+func writeStateItem(t *testing.T, path, state string) {
 	t.Helper()
 	write(t, path, "---\nstate: "+state+"\n---\nx\n")
 }
@@ -25,9 +25,9 @@ func item(t *testing.T, path, state string) {
 func TestWriteStatus(t *testing.T) {
 	q := newTestQueue(t)
 	touch(t, filepath.Join(q.root, "2-b.md")) // no state: a draft
-	item(t, filepath.Join(q.root, "1-a.md"), "draft")
-	item(t, filepath.Join(q.root, "3-c.md"), "plan")
-	item(t, filepath.Join(q.root, "4-d.md"), "build-review")
+	writeStateItem(t, filepath.Join(q.root, "1-a.md"), "draft")
+	writeStateItem(t, filepath.Join(q.root, "3-c.md"), "plan")
+	writeStateItem(t, filepath.Join(q.root, "4-d.md"), "build-review")
 
 	out := statusOf(q)
 	headings := []string{"draft (2)\n", "plan (1)\n", "build-review (1) — your turn\n", "completed (0)\n"}
@@ -148,7 +148,7 @@ func TestWriteStatusLegacy(t *testing.T) {
 func TestWriteStatusUnknownState(t *testing.T) {
 	q := newTestQueue(t)
 	p := filepath.Join(q.root, "1-a.md")
-	item(t, p, "bogus")
+	writeStateItem(t, p, "bogus")
 	out := statusOf(q)
 	if !strings.Contains(out, "unknown state (1)\n  1-a.md\n") {
 		t.Errorf("missing unknown state group:\n%s", out)

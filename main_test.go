@@ -17,35 +17,6 @@ func writeItem(t *testing.T, body string) string {
 	return p
 }
 
-func TestFrontmatter(t *testing.T) {
-	cases := []struct {
-		name, body string
-		want       map[string]string
-	}{
-		{"keys", "---\nrepo: /src/app  \ntest: go test ./...\n---\nbody\n",
-			map[string]string{"repo": "/src/app", "test": "go test ./..."}},
-		{"colon in value", "---\ntest: sh -c 'a: b'\n---\n", map[string]string{"test": "sh -c 'a: b'"}},
-		{"no frontmatter", "repo: /a\nbody\n", map[string]string{}},
-		{"after frontmatter", "---\ntitle: x\n---\nrepo: /a\n", map[string]string{"title": "x"}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got, err := frontmatter(writeItem(t, c.body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(got) != len(c.want) {
-				t.Fatalf("got %v, want %v", got, c.want)
-			}
-			for k, v := range c.want {
-				if got[k] != v {
-					t.Fatalf("got %v, want %v", got, c.want)
-				}
-			}
-		})
-	}
-}
-
 func TestRepoFor(t *testing.T) {
 	repo := t.TempDir()
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
@@ -187,7 +158,7 @@ func TestSlugFor(t *testing.T) {
 }
 
 func TestSquashMessage(t *testing.T) {
-	item := writeItem(t, `---
+	p := writeItem(t, `---
 repo: /x
 ---
 Request.
@@ -211,7 +182,7 @@ Commit message: kinfonet: remove !k krishnamurti quote handler
 
 Committed `+"`abc123`"+` on branch.
 `)
-	got := squashMessage(item, "ANN-1-remove-k.md", "ann-1-remove-k")
+	got := squashMessage(p,"ANN-1-remove-k.md", "ann-1-remove-k")
 	want := `kinfonet: remove !k krishnamurti quote handler
 
 Removed the kinfonet handler and its colly dependency, and dropped the
@@ -234,12 +205,12 @@ func TestSplitRoundTrip(t *testing.T) {
 		{"Extract the Store interface", "Introduce a Store interface.\n\nKeep behavior the same."},
 		{"Move callers to Store", "Switch every caller to the interface."},
 	}
-	item := writeItem(t, "---\nrepo: /x\n---\nBig refactor.\n\n## Split (2026-12-15 10:00)\n\n"+
+	p := writeItem(t, "---\nrepo: /x\n---\nBig refactor.\n\n## Split (2026-12-15 10:00)\n\n"+
 		formatSplit("Too big for one change.", steps)+"\n")
-	if k := latestPlanKind(item); k != "split" {
+	if k := latestPlanKind(p); k != "split" {
 		t.Fatalf("latestPlanKind = %q", k)
 	}
-	got, err := parseSteps(item)
+	got, err := parseSteps(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +221,7 @@ func TestSplitRoundTrip(t *testing.T) {
 
 func TestParseStepsHandEdited(t *testing.T) {
 	// Reordered by hand, a heading without "Step N:", and a later section.
-	item := writeItem(t, `---
+	p := writeItem(t, `---
 repo: /x
 ---
 Job.
@@ -275,7 +246,7 @@ tx: done
 
 ok
 `)
-	got, err := parseSteps(item)
+	got, err := parseSteps(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,11 +256,11 @@ ok
 }
 
 func TestLatestPlanKindAndRequest(t *testing.T) {
-	item := writeItem(t, "---\nrepo: /x\nstate: plan\n---\nThe request.\n\nMore.\n\nstate: draft\ntx: start\nstate: plan\n\ntx: start\n\n# State plan 2026-12-16 01:34\n\n## Split (1)\n\nr\n\n## Feedback\n\nno\n\n## Plan (2)\n\nplan\n")
-	if k := latestPlanKind(item); k != "plan" {
+	p := writeItem(t, "---\nrepo: /x\nstate: plan\n---\nThe request.\n\nMore.\n\nstate: draft\ntx: start\nstate: plan\n\ntx: start\n\n# State plan 2026-12-16 01:34\n\n## Split (1)\n\nr\n\n## Feedback\n\nno\n\n## Plan (2)\n\nplan\n")
+	if k := latestPlanKind(p); k != "plan" {
 		t.Fatalf("latestPlanKind = %q, want plan (latest wins)", k)
 	}
-	if r := itemRequest(item); r != "The request.\n\nMore." {
+	if r := itemRequest(p);r != "The request.\n\nMore." {
 		t.Fatalf("itemRequest = %q", r)
 	}
 	if _, err := parseSteps(writeItem(t, "## Split (1)\n\nr\n\n### Only one\n\nx\n")); err == nil {

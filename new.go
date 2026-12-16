@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"orange/internal/agent"
+	"orange/internal/item"
 )
 
 // newItemComment is the first line of the file `orange new` opens. It is
@@ -27,7 +28,7 @@ var itemNumber = regexp.MustCompile(`^(\d+)-`)
 func (q queue) nextItemNumber() int {
 	max := 0
 	for _, dir := range q.itemDirs() {
-		for _, p := range mdFiles(dir) {
+		for _, p := range item.MdFiles(dir) {
 			m := itemNumber.FindStringSubmatch(filepath.Base(p))
 			if m == nil {
 				continue
@@ -150,7 +151,7 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body := string(setFrontmatter([]byte(desc+"\n"), "state", "draft")) + "\n" + stateLine("draft") + "\n"
+	body := string(item.SetFrontmatter([]byte(desc+"\n"), "state", "draft")) + "\n" + item.StateLine("draft") + "\n"
 	if _, err := f.WriteString(body); err != nil {
 		f.Close()
 		return "", err

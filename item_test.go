@@ -5,53 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"orange/internal/item"
 )
-
-func TestDiffPathFor(t *testing.T) {
-	p := diffPathFor("/q/logs", "12-thing.md")
-	if filepath.Dir(p) != "/q/logs" {
-		t.Errorf("dir = %q, want /q/logs", filepath.Dir(p))
-	}
-	base := filepath.Base(p)
-	if !strings.HasPrefix(base, "12-thing-review-") || !strings.HasSuffix(base, ".diff") || strings.Contains(base, ".md") {
-		t.Errorf("name = %q, want 12-thing-review-<stamp>.diff", base)
-	}
-	stamp := strings.TrimSuffix(strings.TrimPrefix(base, "12-thing-review-"), ".diff")
-	if len(stamp) != len("20060102-150405") {
-		t.Errorf("stamp = %q, want YYYYMMDD-HHMMSS", stamp)
-	}
-}
-
-func TestSetFrontmatter(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"body\n", "---\nstate: plan\n---\nbody\n"},
-		{"", "---\nstate: plan\n---\n"},
-		{"---\nrepo: /x\n---\nbody\n", "---\nrepo: /x\nstate: plan\n---\nbody\n"},
-		{"---\nrepo: /x\nstate: draft\ntest: go test\n---\nbody\nstate: build\n",
-			"---\nrepo: /x\nstate: plan\ntest: go test\n---\nbody\nstate: build\n"},
-		{"---\nnot closed\n", "---\nstate: plan\n---\n---\nnot closed\n"},
-	} {
-		if got := string(setFrontmatter([]byte(c.in), "state", "plan")); got != c.want {
-			t.Errorf("setFrontmatter(%q) = %q, want %q", c.in, got, c.want)
-		}
-	}
-}
-
-func TestWriteAtomic(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "a.md")
-	write(t, p, "old")
-	if err := writeAtomic(p, []byte("new")); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, p); got != "new" {
-		t.Fatalf("content = %q", got)
-	}
-	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
-		t.Fatalf("left files behind: %v", entries)
-	}
-}
 
 func TestMigrate(t *testing.T) {
 	ts := fixClock(t)
@@ -101,13 +57,13 @@ func TestMigrate(t *testing.T) {
 
 	// A second run is a no-op.
 	before := map[string]string{}
-	for _, p := range append(q.items(), mdFiles(q.completed)...) {
+	for _, p := range append(q.items(), item.MdFiles(q.completed)...) {
 		before[p] = readFile(t, p)
 	}
 	if err := q.setup(); err != nil {
 		t.Fatal(err)
 	}
-	after := append(q.items(), mdFiles(q.completed)...)
+	after := append(q.items(), item.MdFiles(q.completed)...)
 	if len(after) != len(before) {
 		t.Fatalf("second run: %d items, want %d", len(after), len(before))
 	}

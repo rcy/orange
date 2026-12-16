@@ -75,10 +75,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"orange/internal/gitutil"
+	"orange/internal/item"
 	"orange/internal/workflow"
 )
 
@@ -304,7 +304,7 @@ func runQueue(args []string) {
 			fmt.Println("no items in state", st.state)
 		}
 		for _, path := range paths {
-			if ev, _ := pendingTx(path); ev != "" {
+			if ev, _ := item.PendingTx(path); ev != "" {
 				// advance already reported why it couldn't be applied.
 				fmt.Printf("skipping %s: its tx: %s was not applied\n", filepath.Base(path), ev)
 				continue
@@ -351,7 +351,7 @@ func (q queue) waitingLines() []string {
 			continue
 		}
 		s, _ := q.wf.State(name)
-		if ev, line := pendingTx(p); ev != "" {
+		if ev, line := item.PendingTx(p); ev != "" {
 			if _, ok := q.wf.Next(name, ev); !ok {
 				lines = append(lines, fmt.Sprintf("%s:%d: %s: unknown event %q in %s; use %s",
 					p, line, name, ev, name, q.wf.Hint(name)))
@@ -360,32 +360,16 @@ func (q queue) waitingLines() []string {
 		}
 		if s.Hint != "" {
 			lines = append(lines, fmt.Sprintf("%s:%d: %s: %s, then add %s",
-				p, lastHeadingLine(p), name, s.Hint, q.wf.Hint(name)))
+				p, item.LastHeadingLine(p), name, s.Hint, q.wf.Hint(name)))
 		}
 	}
 	// A split parent is tick's, but a stuck child stalls the whole job.
 	for _, p := range q.itemsIn("split") {
 		if child, where := q.stuckChild(p); child != "" {
-			lines = append(lines, fmt.Sprintf("%s:%d: split: step %s is stuck in %s", p, lastHeadingLine(p), child, where))
+			lines = append(lines, fmt.Sprintf("%s:%d: split: step %s is stuck in %s", p, item.LastHeadingLine(p), child, where))
 		}
 	}
 	return lines
-}
-
-// lastHeadingLine returns the 1-based line number of the last "## " heading
-// in the file, or 1 if there is none.
-func lastHeadingLine(path string) int {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 1
-	}
-	last := 1
-	for i, l := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(l, "## ") {
-			last = i + 1
-		}
-	}
-	return last
 }
 
 // queueGitignore is the .gitignore `orange init` writes: it ignores everything
@@ -455,7 +439,7 @@ func (q queue) hasLegacyFolders() bool {
 func (q queue) migrate() error {
 	for _, l := range legacyFolders {
 		dir := filepath.Join(q.root, l.dir)
-		for _, p := range mdFiles(dir) {
+		for _, p := range item.MdFiles(dir) {
 			destDir := q.root
 			if l.state == workflow.Final {
 				destDir = q.completed
@@ -469,12 +453,12 @@ func (q queue) migrate() error {
 			if err != nil {
 				return err
 			}
-			data = setFrontmatter(data, "state", l.state)
-			if kind, _, _ := lastRecordIn(string(data)); kind != "tx" {
+			data = item.SetFrontmatter(data, "state", l.state)
+			if kind, _, _ := item.LastRecordIn(string(data)); kind != "tx" {
 				data = []byte(strings.TrimRight(string(data), " \t\r\n") +
-					"\n\n" + stateLine(l.state) + "  (migrated from " + l.dir + "/)\n")
+					"\n\n" + item.StateLine(l.state) + "  (migrated from " + l.dir + "/)\n")
 			}
-			if err := writeAtomic(p, data); err != nil {
+			if err := item.WriteAtomic(p, data); err != nil {
 				return err
 			}
 			if err := os.Rename(p, dest); err != nil {
@@ -485,13 +469,6 @@ func (q queue) migrate() error {
 		os.Remove(dir) // only succeeds once it's empty
 	}
 	return nil
-}
-
-// mdFiles returns the sorted *.md files in dir.
-func mdFiles(dir string) []string {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-	sort.Strings(paths)
-	return paths
 }
 
 func fatalf(format string, args ...any) {

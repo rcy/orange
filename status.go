@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"orange/internal/item"
 )
 
 // errNoQueue means there is no queue to show; its message is the hint.
@@ -106,7 +108,7 @@ func (q queue) writeStatus(w io.Writer) {
 		list(s.Name, suffix, byState[s.Name])
 	}
 	list("unknown state", "", unknown)
-	done := mdFiles(q.completed)
+	done := item.MdFiles(q.completed)
 	fmt.Fprintf(w, "completed (%d)\n", len(done))
 	if len(done) > 0 {
 		empty = false

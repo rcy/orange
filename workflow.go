@@ -4,26 +4,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
-	"time"
 
+	"orange/internal/item"
 	"orange/internal/workflow"
 )
 
 // The workflow's states and transitions are in internal/workflow; this file
 // applies them to item files.
 
-// now is the clock for # State lines; tests replace it.
-var now = time.Now
-
-// stamp is the time format of # State lines and ## sections.
-const stamp = "2006-01-02 15:04"
-
 // itemState returns the item's state: its frontmatter `state:`, or "draft"
 // when there is none (a hand-written file). An unknown value is an error.
 func (q queue) itemState(path string) (string, error) {
-	fm, err := frontmatter(path)
+	fm, err := item.Frontmatter(path)
 	if err != nil {
 		return "", err
 	}
@@ -38,13 +30,13 @@ func (q queue) itemState(path string) (string, error) {
 }
 
 // items returns the items in progress: every *.md directly in the queue.
-func (q queue) items() []string { return mdFiles(q.root) }
+func (q queue) items() []string { return item.MdFiles(q.root) }
 
 // itemsIn returns the items in state; for the final state, those in
 // completed/.
 func (q queue) itemsIn(state string) []string {
 	if state == workflow.Final {
-		return mdFiles(q.completed)
+		return item.MdFiles(q.completed)
 	}
 	var out []string
 	for _, p := range q.items() {
@@ -53,74 +45,6 @@ func (q queue) itemsIn(state string) []string {
 		}
 	}
 	return out
-}
-
-var (
-	recordLine = regexp.MustCompile(`^(tx|state):\s*(\S+)\s*$`)
-	stateMark  = regexp.MustCompile(`^# State (\S+)(?:\s|$)`)
-)
-
-// isRecord reports whether line is a "tx:" record, a "# State" line, or a
-// legacy "state:" record (written before states moved to the frontmatter).
-func isRecord(line string) bool {
-	l := strings.TrimSpace(line)
-	return recordLine.MatchString(l) || stateMark.MatchString(l)
-}
-
-// lastRecordIn returns the last non-blank line of data as a record: kind is
-// "tx" or "state" (a "# State" line or a legacy "state:" one), line its
-// 1-based line number. kind is "" if that line isn't a record.
-func lastRecordIn(data string) (kind, value string, line int) {
-	lines := strings.Split(data, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(lines[i])
-		if l == "" {
-			continue
-		}
-		if m := recordLine.FindStringSubmatch(l); m != nil {
-			return m[1], m[2], i + 1
-		}
-		if m := stateMark.FindStringSubmatch(l); m != nil {
-			return "state", m[1], i + 1
-		}
-		return "", "", 0
-	}
-	return "", "", 0
-}
-
-// lastRecord is lastRecordIn for the item at path.
-func lastRecord(path string) (kind, value string, line int) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", "", 0
-	}
-	return lastRecordIn(string(data))
-}
-
-// pendingTx returns the event of an item's trailing "tx:" line, or "".
-func pendingTx(path string) (string, int) {
-	if kind, value, line := lastRecord(path); kind == "tx" {
-		return value, line
-	}
-	return "", 0
-}
-
-// stateLine is the "# State" line recording a move to state.
-func stateLine(state string) string {
-	return "# State " + state + " " + now().Format(stamp)
-}
-
-// transitionBody returns data after event moves it to state to: state: set
-// in the frontmatter, then "tx: event" (unless data already ends with it)
-// and a "# State" line appended, each after a blank line.
-func transitionBody(data []byte, to, event string) []byte {
-	data = setFrontmatter(data, "state", to)
-	kind, value, _ := lastRecordIn(string(data))
-	s := strings.TrimRight(string(data), " \t\r\n")
-	if kind != "tx" || value != event {
-		s += "\n\ntx: " + event
-	}
-	return []byte(s + "\n\n" + stateLine(to) + "\n")
 }
 
 // fire applies event to the item at path, in its current (frontmatter)
@@ -143,7 +67,7 @@ func (q queue) fire(path, event string) (string, error) {
 	if err != nil {
 		return path, err
 	}
-	if err := writeAtomic(path, transitionBody(data, to, event)); err != nil {
+	if err := item.WriteAtomic(path, item.TransitionBody(data, to, event)); err != nil {
 		return path, err
 	}
 	if to == workflow.Final {
@@ -174,7 +98,7 @@ func (q queue) advance() (failures int) {
 	type pending struct{ path, event string }
 	var all []pending
 	for _, p := range q.items() {
-		if ev, _ := pendingTx(p); ev != "" {
+		if ev, _ := item.PendingTx(p); ev != "" {
 			all = append(all, pending{p, ev})
 		}
 	}

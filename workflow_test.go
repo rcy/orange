@@ -6,14 +6,16 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"orange/internal/item"
 )
 
 // fixClock makes # State lines read "2026-12-16 01:34" for the test.
 func fixClock(t *testing.T) string {
 	t.Helper()
-	old := now
-	now = func() time.Time { return time.Date(2026, 12, 16, 1, 34, 0, 0, time.Local) }
-	t.Cleanup(func() { now = old })
+	old := item.Now
+	item.Now = func() time.Time { return time.Date(2026, 12, 16, 1, 34, 0, 0, time.Local) }
+	t.Cleanup(func() { item.Now = old })
 	return "2026-12-16 01:34"
 }
 
@@ -35,30 +37,6 @@ func TestItemState(t *testing.T) {
 	write(t, p, "---\nstate: bogus\n---\n")
 	if _, err := q.itemState(p); err == nil || !strings.Contains(err.Error(), "bogus") {
 		t.Errorf("unknown state: got %v", err)
-	}
-}
-
-func TestLastRecord(t *testing.T) {
-	for _, c := range []struct{ body, kind, value string }{
-		{"text\n\ntx: approve\n\n  \n", "tx", "approve"},
-		{"text\ntx:approve", "tx", "approve"},
-		{"text\n  state: build  \n", "state", "build"},
-		{"text\n\ntx: approve\n\n# State build 2026-12-16 01:34\n", "state", "build"},
-		{"text\ntx: approve\nmore text\n", "", ""},
-		{"just text\n", "", ""},
-		{"", "", ""},
-	} {
-		p := writeItem(t, c.body)
-		kind, value, _ := lastRecord(p)
-		if kind != c.kind || value != c.value {
-			t.Errorf("lastRecord(%q) = %q, %q; want %q, %q", c.body, kind, value, c.kind, c.value)
-		}
-		if ev, _ := pendingTx(p); (ev != "") != (c.kind == "tx") {
-			t.Errorf("pendingTx(%q) = %q", c.body, ev)
-		}
-	}
-	if _, _, line := lastRecord(writeItem(t, "a\n\ntx: start\n\n")); line != 3 {
-		t.Errorf("line = %d, want 3", line)
 	}
 }
 
@@ -151,7 +129,7 @@ func TestFire(t *testing.T) {
 	}
 
 	// A section, then the next event.
-	if err := appendSection(dest, "Plan", "the plan"); err != nil {
+	if err := item.AppendSection(dest, "Plan", "the plan"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := q.fire(dest, "done"); err != nil {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"orange/internal/gitutil"
+	"orange/internal/item"
 )
 
 const defaultBase = "main"
@@ -30,8 +31,8 @@ const defaultBase = "main"
 //  4. Remove the worktree; delete the branch once main's tree is verified
 //     to match it (a squash leaves the branch "unmerged" as far as git -d
 //     knows, so this uses -D only after that check).
-func (q queue) commitItem(item string) (err error) {
-	name := filepath.Base(item)
+func (q queue) commitItem(itemPath string) (err error) {
+	name := filepath.Base(itemPath)
 	var (
 		blockedHeading = "Blocked"
 		blockedBody    string
@@ -44,20 +45,20 @@ func (q queue) commitItem(item string) (err error) {
 		if body == "" {
 			body = fmt.Sprintf("tick could not merge this item: %v\n\nFix it, then add `tx: retry` at the end of this file.", err)
 		}
-		if apErr := appendSection(item, blockedHeading, body); apErr != nil {
+		if apErr := item.AppendSection(itemPath, blockedHeading, body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}
-		if _, mvErr := q.fire(item, "blocked"); mvErr != nil {
+		if _, mvErr := q.fire(itemPath, "blocked"); mvErr != nil {
 			err = fmt.Errorf("%w (and could not move to blocked: %v)", err, mvErr)
 		}
 		fmt.Fprintf(os.Stderr, "BLOCKED %s: %v\n", name, err)
 	}()
 
-	fm, err := frontmatter(item)
+	fm, err := item.Frontmatter(itemPath)
 	if err != nil {
 		return err
 	}
-	repo, err := repoFor(item, q.defaultRepo())
+	repo, err := repoFor(itemPath, q.defaultRepo())
 	if err != nil {
 		return err
 	}
@@ -145,7 +146,7 @@ func (q queue) commitItem(item string) (err error) {
 	}
 
 	// 3. Commit with a clean message.
-	msg := squashMessage(item, name, slug)
+	msg := squashMessage(itemPath, name, slug)
 	commit := exec.Command("git", "-C", top, "commit", "-q", "-F", "-")
 	commit.Stdin = strings.NewReader(msg)
 	if out, err := commit.CombinedOutput(); err != nil {
@@ -179,10 +180,10 @@ func (q queue) commitItem(item string) (err error) {
 	}
 
 	body := fmt.Sprintf("Squashed `%s` into `%s` in `%s` as `%s`: %s\n\n%s", branch, base, top, sha, subject, strings.Join(notes, "\n"))
-	if err := appendSection(item, "Merged", body); err != nil {
+	if err := item.AppendSection(itemPath, "Merged", body); err != nil {
 		return err
 	}
-	if _, err := q.fire(item, "done"); err != nil {
+	if _, err := q.fire(itemPath, "done"); err != nil {
 		return err
 	}
 	fmt.Printf("merged %s  (squashed %s into %s as %s)\n", name, branch, base, sha)
@@ -245,7 +246,7 @@ func squashMessage(itemPath, name, slug string) string {
 		msg += "\n" + wrap(summary, 72) + "\n"
 	}
 	msg += "\nOrange-Item: " + strings.TrimSuffix(name, ".md") + "\n"
-	if fm, err := frontmatter(itemPath); err == nil && fm["parent"] != "" {
+	if fm, err := item.Frontmatter(itemPath); err == nil && fm["parent"] != "" {
 		msg += "Orange-Parent: " + fm["parent"] + "\n"
 	}
 	return msg
