@@ -129,22 +129,22 @@ func TestMigrate(t *testing.T) {
 func TestSplitHelpers(t *testing.T) {
 	q := newTestQueue(t)
 	write(t, filepath.Join(q.root, "5-p.md"), "---\nstate: split\n---\nparent\n")
-	write(t, filepath.Join(q.root, "5-p-1-a.md"), "---\nparent: 5-p\nstate: build-blocked\n---\nx\n")
-	b := filepath.Join(q.root, "5-p-2-b.md")
-	write(t, b, "---\nparent: 5-p\nafter: 5-p-1-a\nstate: plan\n---\nx\n")
+	write(t, filepath.Join(q.root, "6-5-a.md"), "---\nparent: 5-p\nstate: build-blocked\n---\nx\n")
+	b := filepath.Join(q.root, "7-5-b.md")
+	write(t, b, "---\nparent: 5-p\nafter: 6-5-a\nstate: plan\n---\nx\n")
 
-	if child, where := q.stuckChild(filepath.Join(q.root, "5-p.md")); child != "5-p-1-a" || where != "build-blocked" {
+	if child, where := q.stuckChild(filepath.Join(q.root, "5-p.md")); child != "6-5-a" || where != "build-blocked" {
 		t.Errorf("stuckChild = %q, %q", child, where)
 	}
-	if lines := q.waitingLines(); !strings.Contains(strings.Join(lines, "\n"), "split: step 5-p-1-a is stuck in build-blocked") {
+	if lines := q.waitingLines(); !strings.Contains(strings.Join(lines, "\n"), "split: step 6-5-a is stuck in build-blocked") {
 		t.Errorf("waiting lines = %q", lines)
 	}
-	if dep := q.waitingOn(b); dep != "5-p-1-a" {
+	if dep := q.waitingOn(b); dep != "6-5-a" {
 		t.Errorf("waitingOn = %q", dep)
 	}
 
 	// Once the first step is completed, the second can go ahead.
-	if err := os.Rename(filepath.Join(q.root, "5-p-1-a.md"), filepath.Join(q.completed, "5-p-1-a.md")); err != nil {
+	if err := os.Rename(filepath.Join(q.root, "6-5-a.md"), filepath.Join(q.completed, "6-5-a.md")); err != nil {
 		t.Fatal(err)
 	}
 	if dep := q.waitingOn(b); dep != "" {

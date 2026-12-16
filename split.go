@@ -157,6 +157,28 @@ func (q queue) splitDepth(path string) int {
 	return depth
 }
 
+// lineageNumbers returns the leading item numbers of the item at path and
+// its ancestors through parent: links, closest first. Names without a
+// leading number are skipped; the walk stops at a missing parent.
+func (q queue) lineageNumbers(path string) []string {
+	var nums []string
+	for depth := 0; depth <= 10; depth++ {
+		if m := itemNumber.FindStringSubmatch(filepath.Base(path)); m != nil {
+			nums = append(nums, m[1])
+		}
+		fm, err := frontmatter(path)
+		if err != nil || fm["parent"] == "" {
+			break
+		}
+		p, ok := q.findItem(fm["parent"])
+		if !ok {
+			break
+		}
+		path = p
+	}
+	return nums
+}
+
 // childrenOf returns the paths of all items whose parent: is base.
 func (q queue) childrenOf(base string) []string {
 	var kids []string
@@ -205,11 +227,23 @@ func (q queue) splitItem(item string) (err error) {
 	}
 
 	// Name the children and make sure none exist yet, before writing any.
+	// Each child gets a new item number, then the numbers of the item being
+	// split and its ancestors (closest first), then the step's slug:
+	// 1-parent-task splits into 2-1-child-task, 3-1-other-child-task.
 	parent := itemBase(name)
 	children := make([]string, len(steps))
+	n := q.nextItemNumber()
+	prefix := strings.Join(q.lineageNumbers(item), "-")
 	for i, s := range steps {
 		title := shortSlug(s.Title, 40)
-		children[i] = fmt.Sprintf("%s-%d-%s", parent, i+1, title)
+		if title == "" {
+			title = "step"
+		}
+		if prefix == "" {
+			children[i] = fmt.Sprintf("%d-%s", n+i, title)
+		} else {
+			children[i] = fmt.Sprintf("%d-%s-%s", n+i, prefix, title)
+		}
 		if p, ok := q.findItem(children[i]); ok {
 			return fmt.Errorf("a child item already exists: %s", p)
 		}
@@ -239,7 +273,15 @@ func (q queue) splitItem(item string) (err error) {
 			fmt.Fprintf(&b, "%d. %s%s\n", j+1, t.Title, marker)
 		}
 		b.WriteString("\n" + stateLine("plan") + "\n")
-		if err := os.WriteFile(filepath.Join(q.root, children[i]+".md"), []byte(b.String()), 0o644); err != nil {
+		f, err := os.OpenFile(filepath.Join(q.root, children[i]+".md"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		if _, err := f.WriteString(b.String()); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
 			return err
 		}
 	}
