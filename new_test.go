@@ -78,11 +78,27 @@ func TestNewItem(t *testing.T) {
 		t.Fatalf("got %s, want %s", p3, want)
 	}
 
+	// Template-shaped input: the heading stays, and the fallback slug comes
+	// from the body, not from --- or the heading.
+	p4, err := q.newItem("---\ntest: make test\n---\n\n# brief description of the work\n\nFix the login page", failing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(q.root, "4-fix-the-login-page.md"); p4 != want {
+		t.Fatalf("got %s, want %s", p4, want)
+	}
+	if got := readFile(t, p4); got != "---\ntest: make test\nstate: draft\n---\n\n# brief description of the work\n\nFix the login page\n\n# State draft "+ts+"\n" {
+		t.Fatalf("content = %q", got)
+	}
+
 	if _, err := q.newItem("  \n", fake); err == nil {
 		t.Fatal("empty description: want error")
 	}
-	if n := len(q.itemsIn("draft")); n != 3 {
-		t.Fatalf("got %d files in draft, want 3", n)
+	if _, err := q.newItem("---\ntest: make test\n---\n\n# brief description of the work\n", fake); err == nil {
+		t.Fatal("template-only description: want error")
+	}
+	if n := len(q.itemsIn("draft")); n != 4 {
+		t.Fatalf("got %d files in draft, want 4", n)
 	}
 }
 
@@ -96,8 +112,18 @@ func TestEditDescription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "Add a dark mode toggle" {
+	if got != "---\ntest: make test\n---\n\n# brief description of the work\n\nAdd a dark mode toggle" {
 		t.Fatalf("got %q", got)
+	}
+
+	// Saving the template unchanged counts as empty.
+	t.Setenv("EDITOR", "true")
+	got, err = editDescription()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "" {
+		t.Fatalf("untouched template: got %q, want empty", got)
 	}
 
 	t.Setenv("EDITOR", "false")

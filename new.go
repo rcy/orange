@@ -101,10 +101,11 @@ func (q queue) claudeSlug(desc string) (string, error) {
 // instead.
 func (q queue) newItem(desc string, slug slugger) (string, error) {
 	desc = strings.TrimSpace(desc)
-	if desc == "" {
+	text := item.DescriptionBody(desc)
+	if text == "" {
 		return "", errors.New("empty description; nothing created")
 	}
-	s, err := slug(desc)
+	s, err := slug(text)
 	if err == nil {
 		s = item.ShortSlug(s, 40)
 		if s == "" {
@@ -113,7 +114,7 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "couldn't get a slug from claude (%v); using the first line\n", err)
-		s = item.FallbackSlug(desc)
+		s = item.FallbackSlug(text)
 	}
 	path := filepath.Join(q.root, fmt.Sprintf("%d-%s.md", q.nextItemNumber(), s))
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
@@ -128,8 +129,9 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 	return path, f.Close()
 }
 
-// editDescription opens $EDITOR (default vi) on a temp file starting with
-// item.NewItemComment and returns what was written, minus the comment.
+// editDescription opens $EDITOR (default vi) on a temp file holding
+// item.NewItemTemplate and returns what was written, trimmed. It returns ""
+// if nothing was written below the frontmatter and heading.
 func editDescription() (string, error) {
 	f, err := os.CreateTemp("", "orange-new-*.md")
 	if err != nil {
@@ -137,7 +139,7 @@ func editDescription() (string, error) {
 	}
 	tmp := f.Name()
 	defer os.Remove(tmp)
-	if _, err := f.WriteString(item.NewItemComment +"\n\n"); err != nil {
+	if _, err := f.WriteString(item.NewItemTemplate); err != nil {
 		f.Close()
 		return "", err
 	}
@@ -157,6 +159,9 @@ func editDescription() (string, error) {
 	data, err := os.ReadFile(tmp)
 	if err != nil {
 		return "", err
+	}
+	if item.DescriptionBody(string(data)) == "" {
+		return "", nil
 	}
 	return item.CleanDescription(string(data)), nil
 }

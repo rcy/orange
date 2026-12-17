@@ -27,15 +27,34 @@ func ShortSlug(text string, max int) string {
 	return s
 }
 
-// NewItemComment is the first line of the file `orange new` opens. It is
-// removed from what you write.
-const NewItemComment = "# write a brief description of work you want done"
+// NewItemHeading is the heading `orange new` puts above the description. It
+// stays in the item.
+const NewItemHeading = "# brief description of the work"
 
-// CleanDescription removes the template comment and surrounding whitespace.
+// NewItemTemplate is the starting buffer `orange new` opens in $EDITOR.
+const NewItemTemplate = "---\ntest: make test\n---\n\n" + NewItemHeading + "\n\n"
+
+// CleanDescription trims surrounding whitespace, keeping the frontmatter and
+// heading.
 func CleanDescription(raw string) string {
+	return strings.TrimSpace(raw)
+}
+
+// DescriptionBody is desc without a leading --- frontmatter block and
+// without the NewItemHeading line: the text a person actually wrote.
+func DescriptionBody(desc string) string {
+	lines := strings.Split(desc, "\n")
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		for j := 1; j < len(lines); j++ {
+			if strings.TrimSpace(lines[j]) == "---" {
+				lines = lines[j+1:]
+				break
+			}
+		}
+	}
 	var kept []string
-	for _, l := range strings.Split(raw, "\n") {
-		if strings.TrimSpace(l) == NewItemComment {
+	for _, l := range lines {
+		if strings.TrimSpace(l) == NewItemHeading {
 			continue
 		}
 		kept = append(kept, l)
