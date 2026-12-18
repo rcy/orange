@@ -1,3 +1,9 @@
+// Package queue is the .orange/ work queue: the items in progress, plus
+// completed/, logs/ and prompts/. It applies internal/workflow's transitions
+// to item files. Queue.Run applies pending tx: lines and then runs the plan,
+// build, merge and split stages. The package also covers status
+// (WriteStatus), new items (NewItem, ClaudeSlug, EditDescription), and Init
+// and Find.
 package queue
 
 import (
@@ -13,6 +19,7 @@ import (
 	"orange/internal/workflow"
 )
 
+// Queue is a queue directory and the workflow its items follow.
 type Queue struct {
 	root      string // the queue directory itself: items in progress
 	completed string // finished items (state done)
@@ -23,6 +30,8 @@ type Queue struct {
 	wf workflow.Workflow // the states and the events that move items between them
 }
 
+// New returns the queue in dir, using the default workflow. It touches
+// nothing on disk; call Setup to create the folders.
 func New(dir string) Queue {
 	return Queue{
 		root:           dir,
@@ -40,7 +49,7 @@ const DirName = ".orange"
 // Init creates the queue in parent/.orange and returns its path. parent
 // must be inside a git work tree: that repo is where items without `repo:`
 // get built. The queue's churn must never show up in `git status`, which
-// tick's planning tripwire watches: init writes .orange/.gitignore (`*`),
+// the planning tripwire watches: init writes .orange/.gitignore (`*`),
 // so the queue ignores itself. `orange run` and `orange new` never write it,
 // so it can be deleted (or edited) to commit the queue instead.
 func Init(parent string) (string, error) {
@@ -102,7 +111,7 @@ func (q Queue) Run(budget string) (failures int, err error) {
 	// is picked up by its stage in this same run.
 	failures = q.advance()
 
-	// Then each state tick owns gets its stage, in order. Each stage
+	// Then each state orange run owns gets its stage, in order. Each stage
 	// snapshots its items up front so an item is processed at most once
 	// per stage.
 	stages := []struct {
@@ -210,7 +219,7 @@ func (q Queue) waitingLines() []string {
 				p, item.LastHeadingLine(p), name, s.Hint, q.wf.Hint(name)))
 		}
 	}
-	// A split parent is tick's, but a stuck child stalls the whole job.
+	// A split parent is orange run's, but a stuck child stalls the whole job.
 	for _, p := range q.itemsIn("split") {
 		if child, where := q.stuckChild(p); child != "" {
 			lines = append(lines, fmt.Sprintf("%s:%d: split: step %s is stuck in %s", p, item.LastHeadingLine(p), child, where))
@@ -226,7 +235,7 @@ const queueGitignore = "# created by orange init: keep the queue out of git\n*\n
 
 // Setup creates the queue's folders and default prompts, and migrates a
 // queue that still uses the old one-folder-per-state layout. It does not
-//write .gitignore; only init does.
+// write .gitignore; only init does.
 func (q Queue) Setup() error {
 	for _, d := range []string{q.completed, q.logDir, filepath.Dir(q.planPromptFile)} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

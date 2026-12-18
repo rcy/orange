@@ -130,7 +130,7 @@ func TestInitQueue(t *testing.T) {
 }
 
 // A queue set up without Init (orange run -dir, $AGENTS_DIR) does not
-// get a .gitignore, and deleting one stays deleted across setup.
+// get a .gitignore, and deleting one stays deleted across Setup.
 func TestQueueSetupIgnoresItself(t *testing.T) {
 	repo := t.TempDir()
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {

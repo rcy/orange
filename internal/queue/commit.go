@@ -124,7 +124,7 @@ func (q Queue) commitItem(itemPath string) (err error) {
 			// This combination of code hasn't been tested yet.
 			if testCmd := fm["test"]; testCmd != "" {
 				if out, err := gitutil.RunTests(wt, testCmd); err != nil {
-					return fmt.Errorf("after merging %s into %s, `%s` failed: %v\n\n```text\n%s\n```", base, branch, testCmd, err, tail(out, 60))
+					return fmt.Errorf("after merging %s into %s, `%s` failed: %v\n\n```text\n%s\n```", base, branch, testCmd, err, gitutil.Tail(out, 60))
 				}
 			}
 		}
@@ -139,7 +139,7 @@ func (q Queue) commitItem(itemPath string) (err error) {
 		if resetErr := exec.Command("git", "-C", top, "reset", "--merge").Run(); resetErr != nil {
 			undo = fmt.Sprintf("`git reset --merge` also failed (%v); check %s by hand", resetErr, top)
 		}
-		return fmt.Errorf("squashing %s into %s failed (%s):\n\n```text\n%s\n```", branch, base, undo, tail(string(out), 40))
+		return fmt.Errorf("squashing %s into %s failed (%s):\n\n```text\n%s\n```", branch, base, undo, gitutil.Tail(string(out), 40))
 	}
 	if exec.Command("git", "-C", top, "diff", "--cached", "--quiet").Run() == nil {
 		return fmt.Errorf("%s has no changes compared to %s; nothing to commit", branch, base)
@@ -154,7 +154,7 @@ func (q Queue) commitItem(itemPath string) (err error) {
 		if resetErr := exec.Command("git", "-C", top, "reset", "--merge").Run(); resetErr != nil {
 			undo = fmt.Sprintf("`git reset --merge` also failed (%v); check %s by hand", resetErr, top)
 		}
-		return fmt.Errorf("committing the squash failed (%s):\n\n```text\n%s\n```", undo, tail(string(out), 40))
+		return fmt.Errorf("committing the squash failed (%s):\n\n```text\n%s\n```", undo, gitutil.Tail(string(out), 40))
 	}
 	sha, err := gitutil.Run(top, "rev-parse", "--short", "HEAD")
 	if err != nil {

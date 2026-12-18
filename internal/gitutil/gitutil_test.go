@@ -9,6 +9,22 @@ import (
 	"testing"
 )
 
+func TestTail(t *testing.T) {
+	for _, tc := range []struct {
+		s    string
+		n    int
+		want string
+	}{
+		{"a\nb\nc\nd", 2, "c\nd"},
+		{"a\nb", 5, "a\nb"},
+		{"a\nb\nc\n", 2, "b\nc"},
+	} {
+		if got := Tail(tc.s, tc.n); got != tc.want {
+			t.Errorf("Tail(%q, %d) = %q, want %q", tc.s, tc.n, got, tc.want)
+		}
+	}
+}
+
 func TestRun(t *testing.T) {
 	dir := t.TempDir()
 	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {

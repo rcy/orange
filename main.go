@@ -15,38 +15,36 @@
 //	              --version)
 //
 // Work in progress lives directly in .orange/, one markdown file per item;
-// finished items move to .orange/completed/. The queue is a state machine
-// (see internal/workflow): an item's state is `state:` in its frontmatter, and it
-// moves between states only through an event. Each move is recorded at the
-// end of the item:
+// finished items move to .orange/completed/. An item's state is `state:` in
+// its frontmatter, and it moves between states only through an event. Each
+// move is recorded at the end of the item:
 //
 //	tx: approve
 //
 //	# State build 2026-12-16 01:34
 //
 // To move an item, add "tx: <event>" as its last line; the next 'orange run'
-// looks up the event in the item's current state, sets the new state in the
-// frontmatter and appends the "# State" line. tick records its own moves the
-// same way, so each item keeps its history. Editing state: by hand still
-// works, but leaves no record.
+// applies it and appends the "# State" line. orange run records its own
+// moves the same way, so each item keeps its history. Editing state: by hand
+// still works, but leaves no record.
 //
-// The states (yours are the ones tick waits on):
+// The states (yours are the ones orange run waits on):
 //
 //	draft          you write it; tx: start sends it to plan
-//	plan           tick claims it (start)
-//	planning       tick: Claude is planning it in the item's worktree;
+//	plan           orange run claims it (start)
+//	planning       orange run: Claude is planning it in the item's worktree;
 //	               done (to review) or fail (back to plan)
 //	plan-review    your turn: tx: approve, or add ## Feedback and tx: revise
-//	build          tick claims a plan (start), or splits a split (split)
-//	split          tick: an approved split waits here until its steps land
-//	building       tick: Claude is implementing it in the worktree;
+//	build          orange run claims a plan (start), or splits a split (split)
+//	split          orange run: an approved split waits here until its steps land
+//	building       orange run: Claude is implementing it in the worktree;
 //	               done (to review) or blocked
 //	build-blocked  your turn: questions, a failed run, or a merge conflict;
 //	               tx: retry
 //	build-review   your turn: implemented and committed on the item's
 //	               branch; the Implemented note links to a diff of the
 //	               branch in logs/; tx: approve to merge, or tx: revise
-//	merge          tick lands it on main (no agent): done, or blocked
+//	merge          orange run lands it on main (no agent): done, or blocked
 //	merge-blocked  your turn: the merge couldn't go ahead safely; tx: retry
 //	done           squashed into main; worktree and branch removed; the
 //	               item is in completed/
@@ -64,11 +62,23 @@
 //	Add a dark mode toggle to the settings page...
 //
 // A failed plan goes back to plan. A failed implementation goes to
-// build-blocked with the reason appended. tick exits non-zero if anything
-// failed. Items run one at a time.
+// build-blocked with the reason appended. orange run exits non-zero if
+// anything failed. Items run one at a time.
 //
-// orange run's queue directory is -dir, else $AGENTS_DIR, else the nearest .orange/
+// The queue directory is -dir, else $AGENTS_DIR, else the nearest .orange/
 // found by walking up from the current directory.
+//
+// This package is only the CLI: usage, command dispatch and flags. The
+// details live in the internal packages:
+//
+//	internal/workflow  the state machine: its states, events and transition
+//	                   table
+//	internal/item      reading and writing item files: frontmatter, tx:
+//	                   lines and # State records
+//	internal/queue     the queue: orange run's stages (plan, implement,
+//	                   merge, split), status, new items and init
+//	internal/agent     the sandboxed claude -p runs
+//	internal/gitutil   git and worktrees
 package main
 
 import (

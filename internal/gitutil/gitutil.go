@@ -139,10 +139,10 @@ func SyncWithBase(wt, base, branch, retry string) (merged, conflict string, err 
 
 	files, _ := Run(wt, "diff", "--name-only", "--diff-filter=U")
 	if abortErr := exec.Command("git", "-C", wt, "merge", "--abort").Run(); abortErr != nil {
-		return "", "", fmt.Errorf("merging %s failed, and `git merge --abort` also failed (%v); check %s by hand:\n\n```text\n%s\n```", base, abortErr, wt, tail(string(out), 40))
+		return "", "", fmt.Errorf("merging %s failed, and `git merge --abort` also failed (%v); check %s by hand:\n\n```text\n%s\n```", base, abortErr, wt, Tail(string(out), 40))
 	}
 	if files == "" { // failed for a reason other than conflicts
-		return "", "", fmt.Errorf("merging %s into %s failed (aborted):\n\n```text\n%s\n```", base, branch, tail(string(out), 40))
+		return "", "", fmt.Errorf("merging %s into %s failed (aborted):\n\n```text\n%s\n```", base, branch, Tail(string(out), 40))
 	}
 
 	var b strings.Builder
@@ -184,8 +184,8 @@ func RunTests(dir, testCmd string) (string, error) {
 	return string(out), err
 }
 
-// tail returns the last n lines of s.
-func tail(s string, n int) string {
+// Tail returns the last n lines of s.
+func Tail(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]

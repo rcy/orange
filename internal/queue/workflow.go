@@ -9,8 +9,8 @@ import (
 	"orange/internal/workflow"
 )
 
-// The workflow's states and transitions are in internal/workflow; this file
-// applies them to item files.
+// The workflow's states and transitions are in internal/workflow; itemState,
+// fire and advance apply them to item files.
 
 // itemState returns the item's state: its frontmatter `state:`, or "draft"
 // when there is none (a hand-written file). An unknown value is an error.

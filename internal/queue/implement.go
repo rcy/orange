@@ -134,7 +134,7 @@ func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 	}
 	wt = path
 
-	// Leftover uncommitted work (from before tick made WIP commits, or edits
+	// Leftover uncommitted work (from before orange run made WIP commits, or edits
 	// made by hand in the worktree) would stop the base branch merging in.
 	if sha, err := gitutil.WipCommit(wt, slug); err != nil {
 		return fmt.Errorf("committing leftover changes in the worktree: %w", err)
@@ -162,7 +162,7 @@ func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 	fmt.Printf("implementing %s in %s (branch %s)\n", name, wt, branch)
 
 	// Tripwires: the main checkout must not change, and the agent must not
-	// commit (tick does that).
+	// commit (orange run does that).
 	repoBefore, err := gitutil.Run(repo, "status", "--porcelain")
 	if err != nil {
 		return err
@@ -174,7 +174,7 @@ func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 
 	// rm, mv and mkdir are for deleting, moving and renaming files and
 	// creating directories. Claude Code's path checks deny them outside the
-	// working directory (the worktree), which tick's tripwires also watch.
+	// working directory (the worktree), which orange run's tripwires also watch.
 	allowed := []string{"Read", "Grep", "Glob", "Edit", "Write", fmt.Sprintf("Bash(%s:*)", testCmd), "Bash(rm:*)", "Bash(mv:*)", "Bash(mkdir:*)"}
 	ev, runErr := agent.Run{
 		Dir:       wt,
@@ -223,7 +223,7 @@ func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 		return errors.New("agent reported it is blocked")
 	}
 
-	// Stage the agent's work before tick's own test run, so files the test
+	// Stage the agent's work before orange run's own test run, so files the test
 	// run creates (caches, build output) aren't committed with it.
 	if _, err := gitutil.Run(wt, "add", "-A"); err != nil {
 		return err
@@ -241,9 +241,9 @@ func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 			return fmt.Errorf("agent reported done, but the branch has no changes compared to %s", base)
 		}
 	}
-	// Tests are a hard gate, run by tick, not trusted from the agent.
+	// Tests are a hard gate, run by orange run, not trusted from the agent.
 	if out, err := gitutil.RunTests(wt, testCmd); err != nil {
-		return fmt.Errorf("agent reported done, but `%s` failed: %v\n\n```text\n%s\n```", testCmd, err, tail(out, 60))
+		return fmt.Errorf("agent reported done, but `%s` failed: %v\n\n```text\n%s\n```", testCmd, err, gitutil.Tail(out, 60))
 	}
 
 	msg := strings.TrimSpace(res.CommitMessage)
@@ -300,12 +300,4 @@ func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 	}
 	fmt.Printf("implemented %s  (branch %s)\n", name, branch)
 	return nil
-}
-
-func tail(s string, n int) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
 }

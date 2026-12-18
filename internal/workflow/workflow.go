@@ -11,8 +11,8 @@
 // You fire an event by adding "tx: <event>" as the item's last non-blank
 // line; `orange run` applies it: it sets state: in the frontmatter and
 // appends the "# State" line, so the tx: line is no longer last and never
-// fires twice. tick fires its own events (claiming, finishing, failing) the
-// same way. The tx:/# State pairs are the item's history.
+// fires twice. orange run fires its own events (claiming, finishing,
+// failing) the same way. The tx:/# State pairs are the item's history.
 //
 // The table is plain data so it could later be loaded from a file (YAML or
 // the like); for now it is Default.
