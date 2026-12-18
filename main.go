@@ -10,6 +10,9 @@
 //	              names the slug)
 //	orange run    apply the events you added (tx: lines), then process every
 //	              item in states plan, build, merge and split, then exit
+//	orange version
+//	              print the build's version and commit (also -version,
+//	              --version)
 //
 // Work in progress lives directly in .orange/, one markdown file per item;
 // finished items move to .orange/completed/. The queue is a state machine
@@ -114,6 +117,7 @@ const usage = `usage:
                 directory, which must be inside a git repository
   orange new    write a description in $EDITOR; it becomes .orange/N-slug.md
   orange run    process the queue, then exit (orange run -h for flags)
+  orange version  print the build's version and commit
 `
 
 func main() {
@@ -132,6 +136,8 @@ func main() {
 		runQueue(os.Args[2:])
 	case "new":
 		runNew(os.Args[2:])
+	case "version", "-version", "--version":
+		runVersion(os.Args[2:])
 	case "-h", "-help", "--help", "help":
 		fmt.Print(usage)
 	default:
