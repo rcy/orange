@@ -132,18 +132,22 @@ func MdFiles(dir string) []string {
 var (
 	recordLine = regexp.MustCompile(`^(tx|state):\s*(\S+)\s*$`)
 	stateMark  = regexp.MustCompile(`^# State (\S+)(?:\s|$)`)
+	// eventLine is the short event form: a line that is only "/<event>".
+	eventLine  = regexp.MustCompile(`^/([A-Za-z][A-Za-z0-9_-]*)$`)
 )
 
-// IsRecord reports whether line is a "tx:" record, a "# State" line, or a
-// legacy "state:" record (written before states moved to the frontmatter).
+// IsRecord reports whether line is an event record ("tx: event" or
+// "/event"), a "# State" line, or a legacy "state:" record (written before
+// states moved to the frontmatter).
 func IsRecord(line string) bool {
 	l := strings.TrimSpace(line)
-	return recordLine.MatchString(l) || stateMark.MatchString(l)
+	return recordLine.MatchString(l) || stateMark.MatchString(l) || eventLine.MatchString(l)
 }
 
 // LastRecordIn returns the last non-blank line of data as a record: kind is
-// "tx" or "state" (a "# State" line or a legacy "state:" one), line its
-// 1-based line number. kind is "" if that line isn't a record.
+// "tx" (a "tx: event" or "/event" line) or "state" (a "# State" line or a
+// legacy "state:" one), line its 1-based line number. kind is "" if that
+// line isn't a record.
 func LastRecordIn(data string) (kind, value string, line int) {
 	lines := strings.Split(data, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -153,6 +157,9 @@ func LastRecordIn(data string) (kind, value string, line int) {
 		}
 		if m := recordLine.FindStringSubmatch(l); m != nil {
 			return m[1], m[2], i + 1
+		}
+		if m := eventLine.FindStringSubmatch(l); m != nil {
+			return "tx", m[1], i + 1
 		}
 		if m := stateMark.FindStringSubmatch(l); m != nil {
 			return "state", m[1], i + 1
@@ -171,7 +178,8 @@ func LastRecord(path string) (kind, value string, line int) {
 	return LastRecordIn(string(data))
 }
 
-// PendingTx returns the event of an item's trailing "tx:" line, or "".
+// PendingTx returns the event of an item's trailing "tx: event" or "/event"
+// line, or "".
 func PendingTx(path string) (string, int) {
 	if kind, value, line := LastRecord(path); kind == "tx" {
 		return value, line
@@ -185,8 +193,9 @@ func StateLine(state string) string {
 }
 
 // TransitionBody returns data after event moves it to state to: state: set
-// in the frontmatter, then "tx: event" (unless data already ends with it)
-// and a "# State" line appended, each after a blank line.
+// in the frontmatter, then "tx: event" (unless data already ends with that
+// event, as "tx: event" or "/event") and a "# State" line appended, each
+// after a blank line.
 func TransitionBody(data []byte, to, event string) []byte {
 	data = SetFrontmatter(data, "state", to)
 	kind, value, _ := LastRecordIn(string(data))

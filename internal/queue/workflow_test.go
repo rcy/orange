@@ -112,6 +112,60 @@ func TestAdvanceInvalidEvent(t *testing.T) {
 	}
 }
 
+func TestAdvanceSlashEvent(t *testing.T) {
+	ts := fixClock(t)
+	q := newTestQueue(t)
+	p := filepath.Join(q.root, "1-a.md")
+	write(t, p, "Do a thing.\n\n/start\n")
+	r := filepath.Join(q.root, "2-b.md")
+	write(t, r, "---\nstate: plan-review\n---\nReq.\n\n## Plan (x)\n\nplan\n\n/approve\n")
+	if f := q.advance(); f != 0 {
+		t.Fatalf("failures = %d", f)
+	}
+	got := readFile(t, p)
+	if want := "---\nstate: plan\n---\nDo a thing.\n\n/start\n\n# State plan " + ts + "\n"; got != want {
+		t.Fatalf("content = %q, want %q", got, want)
+	}
+	if s, _ := q.itemState(r); s != "build" {
+		t.Fatalf("/approve: state = %q, want build", s)
+	}
+	if strings.Contains(readFile(t, r), "tx: approve") {
+		t.Fatalf("/approve: tx: line added: %q", readFile(t, r))
+	}
+}
+
+func TestAdvanceInvalidSlashEvent(t *testing.T) {
+	q := newTestQueue(t)
+	p := filepath.Join(q.root, "2-b.md")
+	write(t, p, "---\nstate: plan-review\n---\nReq.\n\n## Plan (x)\n\nplan\n\n/aprove\n")
+	if f := q.advance(); f != 1 {
+		t.Fatalf("failures = %d, want 1", f)
+	}
+	if s, _ := q.itemState(p); s != "plan-review" {
+		t.Fatalf("invalid event changed the state to %q", s)
+	}
+	lines := q.waitingLines()
+	if len(lines) != 1 || !strings.Contains(lines[0], p+":10: plan-review: unknown event \"aprove\" in plan-review; use ") {
+		t.Fatalf("waiting lines = %q", lines)
+	}
+}
+
+func TestAdvanceSlashNearMiss(t *testing.T) {
+	q := newTestQueue(t)
+	p := filepath.Join(q.root, "2-b.md")
+	write(t, p, "---\nstate: plan-review\n---\nReq.\n\n## Plan (x)\n\nplan\n\n/approve now\n")
+	if f := q.advance(); f != 0 {
+		t.Fatalf("failures = %d, want 0", f)
+	}
+	if s, _ := q.itemState(p); s != "plan-review" {
+		t.Fatalf("state = %q, want plan-review", s)
+	}
+	lines := q.waitingLines()
+	if len(lines) != 1 || strings.Contains(lines[0], "unknown event") {
+		t.Fatalf("waiting lines = %q", lines)
+	}
+}
+
 func TestFire(t *testing.T) {
 	ts := fixClock(t)
 	q := newTestQueue(t)

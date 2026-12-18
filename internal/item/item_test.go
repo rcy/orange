@@ -102,6 +102,14 @@ func TestLastRecord(t *testing.T) {
 		{"text\ntx: approve\nmore text\n", "", ""},
 		{"just text\n", "", ""},
 		{"", "", ""},
+		{"text\n\n/approve\n\n", "tx", "approve"},
+		{"text\n  /start  \n", "tx", "start"},
+		{"text\n/approve\n\n# State build 2026-12-16 01:34\n", "state", "build"},
+		{"text\n/usr/bin/env\n", "", ""},
+		{"text\n/ approve\n", "", ""},
+		{"text\n/approve now\n", "", ""},
+		{"text\n/\n", "", ""},
+		{"text\n/1abc\n", "", ""},
 	} {
 		p := writeItem(t, c.body)
 		kind, value, _ := LastRecord(p)
@@ -114,6 +122,24 @@ func TestLastRecord(t *testing.T) {
 	}
 	if _, _, line := LastRecord(writeItem(t, "a\n\ntx: start\n\n")); line != 3 {
 		t.Errorf("line = %d, want 3", line)
+	}
+	if _, _, line := LastRecord(writeItem(t, "a\n\n/start\n\n")); line != 3 {
+		t.Errorf("/start line = %d, want 3", line)
+	}
+}
+
+func TestTransitionBody(t *testing.T) {
+	old := Now
+	Now = func() time.Time { return time.Date(2026, 12, 16, 1, 34, 0, 0, time.Local) }
+	t.Cleanup(func() { Now = old })
+	in := []byte("---\nstate: plan-review\n---\nReq.\n\n/approve\n")
+	if got, want := string(TransitionBody(in, "build", "approve")),
+		"---\nstate: build\n---\nReq.\n\n/approve\n\n# State build 2026-12-16 01:34\n"; got != want {
+		t.Errorf("matching /event: got %q, want %q", got, want)
+	}
+	if got, want := string(TransitionBody(in, "plan", "revise")),
+		"---\nstate: plan\n---\nReq.\n\n/approve\n\ntx: revise\n\n# State plan 2026-12-16 01:34\n"; got != want {
+		t.Errorf("other event: got %q, want %q", got, want)
 	}
 }
 

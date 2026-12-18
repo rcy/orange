@@ -83,6 +83,8 @@ Do B.
 
 Do A.
 
+/done
+
 tx: done
 
 # State plan-review 2026-12-16 01:34
@@ -110,5 +112,12 @@ func TestLatestPlanKindAndRequest(t *testing.T) {
 	}
 	if _, err := ParseSteps(writeItem(t, "## Split (1)\n\nr\n\n### Only one\n\nx\n")); err == nil {
 		t.Fatal("one step: want error")
+	}
+}
+
+func TestRequestDropsSlashEvents(t *testing.T) {
+	p := writeItem(t, "---\nrepo: /x\n---\nThe request.\n/usr/bin/env\n\n/start\n\n# State plan 2026-12-16 01:34\n\n## Plan (2)\n\nplan\n")
+	if r := Request(p); r != "The request.\n/usr/bin/env" {
+		t.Fatalf("Request = %q", r)
 	}
 }

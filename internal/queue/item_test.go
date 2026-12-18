@@ -23,6 +23,7 @@ func TestMigrate(t *testing.T) {
 	}
 	old("3-PLAN-REVIEW", "a.md", "Req A.\n\nstate: plan-review\n")
 	old("4-build", "b.md", "---\nrepo: /x\n---\nReq B.\n\ntx: start\n")
+	old("4-build", "e.md", "Req E.\n\n/start\n")
 	old("A--done", "c.md", "Req C.\n")
 	clash := old("0-draft", "d.md", "old d\n")
 	write(t, filepath.Join(root, "d.md"), "new d\n")
@@ -37,6 +38,9 @@ func TestMigrate(t *testing.T) {
 	}
 	if b := readFile(t, filepath.Join(root, "b.md")); b != "---\nrepo: /x\nstate: build\n---\nReq B.\n\ntx: start\n" {
 		t.Errorf("b = %q", b)
+	}
+	if e := readFile(t, filepath.Join(root, "e.md")); e != "---\nstate: build\n---\nReq E.\n\n/start\n" {
+		t.Errorf("e = %q", e)
 	}
 	if s, err := q.itemState(filepath.Join(q.completed, "c.md")); err != nil || s != "done" {
 		t.Errorf("c: state %q, %v", s, err)
@@ -79,6 +83,9 @@ func TestMigrate(t *testing.T) {
 	}
 	if s, _ := q.itemState(filepath.Join(root, "b.md")); s != "building" {
 		t.Errorf("b state = %q, want building", s)
+	}
+	if s, _ := q.itemState(filepath.Join(root, "e.md")); s != "building" {
+		t.Errorf("e state = %q, want building", s)
 	}
 }
 
