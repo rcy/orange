@@ -219,7 +219,7 @@ func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 				blockedBody += "\n- " + qn
 			}
 		}
-		blockedBody += "\n\nAnswer below, then add `tx: retry` at the end of this file."
+		blockedBody += "\n\nAnswer below, then add `/retry` at the end of this file."
 		return errors.New("agent reported it is blocked")
 	}
 

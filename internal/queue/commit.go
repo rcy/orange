@@ -43,7 +43,7 @@ func (q Queue) commitItem(itemPath string) (err error) {
 		}
 		body := blockedBody
 		if body == "" {
-			body = fmt.Sprintf("tick could not merge this item: %v\n\nFix it, then add `tx: retry` at the end of this file.", err)
+			body = fmt.Sprintf("tick could not merge this item: %v\n\nFix it, then add `/retry` at the end of this file.", err)
 		}
 		if apErr := item.AppendSection(itemPath, blockedHeading, body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)

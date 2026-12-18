@@ -152,7 +152,7 @@ func SyncWithBase(wt, base, branch, retry string) (merged, conflict string, err 
 	}
 	fmt.Fprintf(&b, "\nCommits on `%s` not yet on the branch (newest first, up to 20):\n\n```text\n%s\n```\n\n", base, commits)
 	fmt.Fprintf(&b, "tick aborted the merge, so the worktree is as it was and the agent did not run. To resolve it:\n\n")
-	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\nThen add `tx: %s` at the end of this file.", wt, base, retry)
+	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\nThen add `/%s` at the end of this file.", wt, base, retry)
 	return "", b.String(), nil
 }
 

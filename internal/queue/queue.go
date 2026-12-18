@@ -162,9 +162,9 @@ func (q Queue) Run(budget string) (failures int, err error) {
 			fmt.Println("no items in state", st.state)
 		}
 		for _, path := range paths {
-			if ev, _ := item.PendingTx(path); ev != "" {
+			if ev, _ := item.PendingEvent(path); ev != "" {
 				// advance already reported why it couldn't be applied.
-				fmt.Printf("skipping %s: its tx: %s was not applied\n", filepath.Base(path), ev)
+				fmt.Printf("skipping %s: its /%s was not applied\n", filepath.Base(path), ev)
 				continue
 			}
 			if stageErr := st.act(path); stageErr != nil {
@@ -207,7 +207,7 @@ func (q Queue) waitingLines() []string {
 			continue
 		}
 		s, _ := q.wf.State(name)
-		if ev, line := item.PendingTx(p); ev != "" {
+		if ev, line := item.PendingEvent(p); ev != "" {
 			if _, ok := q.wf.Next(name, ev); !ok {
 				lines = append(lines, fmt.Sprintf("%s:%d: %s: unknown event %q in %s; use %s",
 					p, line, name, ev, name, q.wf.Hint(name)))
@@ -310,7 +310,7 @@ func (q Queue) migrate() error {
 				return err
 			}
 			data = item.SetFrontmatter(data, "state", l.state)
-			if kind, _, _ := item.LastRecordIn(string(data)); kind != "tx" {
+			if kind, _, _ := item.LastRecordIn(string(data)); kind != "event" {
 				data = []byte(strings.TrimRight(string(data), " \t\r\n") +
 					"\n\n" + item.StateLine(l.state) + "  (migrated from " + l.dir + "/)\n")
 			}

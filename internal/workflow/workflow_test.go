@@ -30,7 +30,7 @@ func TestWorkflowNext(t *testing.T) {
 	if _, ok := w.Next("plan-review", "nonsense"); ok {
 		t.Error("unknown event: want not ok")
 	}
-	if got := w.Hint("plan-review"); got != "tx: approve or tx: revise" {
+	if got := w.Hint("plan-review"); got != "/approve or /revise" {
 		t.Errorf("Hint = %q", got)
 	}
 }

@@ -108,7 +108,7 @@ func (q Queue) splitItem(itemPath string) (err error) {
 		if err == nil {
 			return
 		}
-		body := fmt.Sprintf("tick could not split this item: %v\n\nFix it, then add `tx: retry` at the end of this file.", err)
+		body := fmt.Sprintf("tick could not split this item: %v\n\nFix it, then add `/retry` at the end of this file.", err)
 		if apErr := item.AppendSection(itemPath, "Blocked", body); apErr != nil {
 			err = fmt.Errorf("%w (and could not append note: %v)", err, apErr)
 		}

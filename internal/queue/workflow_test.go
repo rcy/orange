@@ -60,6 +60,7 @@ func TestAdvance(t *testing.T) {
 	ts := fixClock(t)
 	q := newTestQueue(t)
 	p := filepath.Join(q.root, "1-a.md")
+	// A legacy "tx: start" line still advances, and gets no second event line.
 	write(t, p, "Do a thing.\n\ntx: start\n")
 	if f := q.advance(); f != 0 {
 		t.Fatalf("failures = %d", f)
@@ -107,7 +108,7 @@ func TestAdvanceInvalidEvent(t *testing.T) {
 		t.Fatalf("invalid event changed the state to %q", s)
 	}
 	lines := q.waitingLines()
-	if len(lines) != 1 || !strings.Contains(lines[0], p+":10: plan-review: unknown event \"aprove\" in plan-review; use tx: approve or tx: revise") {
+	if len(lines) != 1 || !strings.Contains(lines[0], p+":10: plan-review: unknown event \"aprove\" in plan-review; use /approve or /revise") {
 		t.Fatalf("waiting lines = %q", lines)
 	}
 }
@@ -129,8 +130,8 @@ func TestAdvanceSlashEvent(t *testing.T) {
 	if s, _ := q.itemState(r); s != "build" {
 		t.Fatalf("/approve: state = %q, want build", s)
 	}
-	if strings.Contains(readFile(t, r), "tx: approve") {
-		t.Fatalf("/approve: tx: line added: %q", readFile(t, r))
+	if body := readFile(t, r); strings.Contains(body, "tx: approve") || strings.Count(body, "/approve") != 1 {
+		t.Fatalf("/approve: event line added: %q", body)
 	}
 }
 
@@ -178,7 +179,7 @@ func TestFire(t *testing.T) {
 	if dest != p {
 		t.Fatalf("dest = %s, want %s", dest, p)
 	}
-	if got := readFile(t, dest); got != "---\nrepo: /x\nstate: planning\n---\nReq.\n\ntx: start\n\n# State planning "+ts+"\n" {
+	if got := readFile(t, dest); got != "---\nrepo: /x\nstate: planning\n---\nReq.\n\n/start\n\n# State planning "+ts+"\n" {
 		t.Fatalf("content = %q", got)
 	}
 
@@ -189,11 +190,11 @@ func TestFire(t *testing.T) {
 	if _, err := q.fire(dest, "done"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, dest); !strings.HasSuffix(got, "the plan\n\ntx: done\n\n# State plan-review "+ts+"\n") {
+	if got := readFile(t, dest); !strings.HasSuffix(got, "the plan\n\n/done\n\n# State plan-review "+ts+"\n") {
 		t.Fatalf("content = %q", got)
 	}
 
-	// Already ends with the tx: line (a human's): no second one.
+	// Already ends with a legacy tx: line (a human's): no second one.
 	write(t, dest, "---\nstate: plan-review\n---\nReq.\n\ntx: approve\n")
 	if _, err := q.fire(dest, "approve"); err != nil {
 		t.Fatal(err)
@@ -223,7 +224,7 @@ func TestFireToDone(t *testing.T) {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {
 			t.Fatalf("%s: still in the queue", from)
 		}
-		if got := readFile(t, dest); !strings.HasSuffix(got, "tx: done\n\n# State done "+ts+"\n") {
+		if got := readFile(t, dest); !strings.HasSuffix(got, "/done\n\n# State done "+ts+"\n") {
 			t.Fatalf("%s: content = %q", from, got)
 		}
 		if n := len(q.itemsIn("done")); n != 1 {

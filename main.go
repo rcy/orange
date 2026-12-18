@@ -148,7 +148,7 @@ func runInit(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("queue ready in %s\n", dir)
-	fmt.Printf("write items in %s/ (or 'orange new'), add 'tx: start' at the end of one, then 'orange run'\n",
+	fmt.Printf("write items in %s/ (or 'orange new'), add '/start' at the end of one, then 'orange run'\n",
 		queue.DirName)
 }
 

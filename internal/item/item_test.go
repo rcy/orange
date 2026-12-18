@@ -95,15 +95,15 @@ func TestWriteAtomic(t *testing.T) {
 
 func TestLastRecord(t *testing.T) {
 	for _, c := range []struct{ body, kind, value string }{
-		{"text\n\ntx: approve\n\n  \n", "tx", "approve"},
-		{"text\ntx:approve", "tx", "approve"},
+		{"text\n\ntx: approve\n\n  \n", "event", "approve"},
+		{"text\ntx:approve", "event", "approve"},
 		{"text\n  state: build  \n", "state", "build"},
 		{"text\n\ntx: approve\n\n# State build 2026-12-16 01:34\n", "state", "build"},
 		{"text\ntx: approve\nmore text\n", "", ""},
 		{"just text\n", "", ""},
 		{"", "", ""},
-		{"text\n\n/approve\n\n", "tx", "approve"},
-		{"text\n  /start  \n", "tx", "start"},
+		{"text\n\n/approve\n\n", "event", "approve"},
+		{"text\n  /start  \n", "event", "start"},
 		{"text\n/approve\n\n# State build 2026-12-16 01:34\n", "state", "build"},
 		{"text\n/usr/bin/env\n", "", ""},
 		{"text\n/ approve\n", "", ""},
@@ -116,8 +116,8 @@ func TestLastRecord(t *testing.T) {
 		if kind != c.kind || value != c.value {
 			t.Errorf("LastRecord(%q) = %q, %q; want %q, %q", c.body, kind, value, c.kind, c.value)
 		}
-		if ev, _ := PendingTx(p); (ev != "") != (c.kind == "tx") {
-			t.Errorf("PendingTx(%q) = %q", c.body, ev)
+		if ev, _ := PendingEvent(p); (ev != "") != (c.kind == "event") {
+			t.Errorf("PendingEvent(%q) = %q", c.body, ev)
 		}
 	}
 	if _, _, line := LastRecord(writeItem(t, "a\n\ntx: start\n\n")); line != 3 {
@@ -138,8 +138,14 @@ func TestTransitionBody(t *testing.T) {
 		t.Errorf("matching /event: got %q, want %q", got, want)
 	}
 	if got, want := string(TransitionBody(in, "plan", "revise")),
-		"---\nstate: plan\n---\nReq.\n\n/approve\n\ntx: revise\n\n# State plan 2026-12-16 01:34\n"; got != want {
+		"---\nstate: plan\n---\nReq.\n\n/approve\n\n/revise\n\n# State plan 2026-12-16 01:34\n"; got != want {
 		t.Errorf("other event: got %q, want %q", got, want)
+	}
+	// A legacy "tx: event" line counts as the event: no second line added.
+	legacy := []byte("---\nstate: plan-review\n---\nReq.\n\ntx: approve\n")
+	if got, want := string(TransitionBody(legacy, "build", "approve")),
+		"---\nstate: build\n---\nReq.\n\ntx: approve\n\n# State build 2026-12-16 01:34\n"; got != want {
+		t.Errorf("legacy tx: event: got %q, want %q", got, want)
 	}
 }
 

@@ -145,9 +145,9 @@ func IsRecord(line string) bool {
 }
 
 // LastRecordIn returns the last non-blank line of data as a record: kind is
-// "tx" (a "tx: event" or "/event" line) or "state" (a "# State" line or a
-// legacy "state:" one), line its 1-based line number. kind is "" if that
-// line isn't a record.
+// "event" (a "/event" line or a legacy "tx: event" one) or "state" (a
+// "# State" line or a legacy "state:" one), line its 1-based line number.
+// kind is "" if that line isn't a record.
 func LastRecordIn(data string) (kind, value string, line int) {
 	lines := strings.Split(data, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -156,10 +156,13 @@ func LastRecordIn(data string) (kind, value string, line int) {
 			continue
 		}
 		if m := recordLine.FindStringSubmatch(l); m != nil {
+			if m[1] == "tx" {
+				return "event", m[2], i + 1
+			}
 			return m[1], m[2], i + 1
 		}
 		if m := eventLine.FindStringSubmatch(l); m != nil {
-			return "tx", m[1], i + 1
+			return "event", m[1], i + 1
 		}
 		if m := stateMark.FindStringSubmatch(l); m != nil {
 			return "state", m[1], i + 1
@@ -178,10 +181,10 @@ func LastRecord(path string) (kind, value string, line int) {
 	return LastRecordIn(string(data))
 }
 
-// PendingTx returns the event of an item's trailing "tx: event" or "/event"
-// line, or "".
-func PendingTx(path string) (string, int) {
-	if kind, value, line := LastRecord(path); kind == "tx" {
+// PendingEvent returns the event of an item's trailing "/event" (or legacy
+// "tx: event") line, or "".
+func PendingEvent(path string) (string, int) {
+	if kind, value, line := LastRecord(path); kind == "event" {
 		return value, line
 	}
 	return "", 0
@@ -193,15 +196,15 @@ func StateLine(state string) string {
 }
 
 // TransitionBody returns data after event moves it to state to: state: set
-// in the frontmatter, then "tx: event" (unless data already ends with that
-// event, as "tx: event" or "/event") and a "# State" line appended, each
-// after a blank line.
+// in the frontmatter, then "/event" (unless data already ends with that
+// event, as "/event" or a legacy "tx: event") and a "# State" line appended,
+// each after a blank line.
 func TransitionBody(data []byte, to, event string) []byte {
 	data = SetFrontmatter(data, "state", to)
 	kind, value, _ := LastRecordIn(string(data))
 	s := strings.TrimRight(string(data), " \t\r\n")
-	if kind != "tx" || value != event {
-		s += "\n\ntx: " + event
+	if kind != "event" || value != event {
+		s += "\n\n/" + event
 	}
 	return []byte(s + "\n\n" + StateLine(to) + "\n")
 }

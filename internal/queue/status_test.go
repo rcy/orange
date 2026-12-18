@@ -54,7 +54,7 @@ func TestWriteStatus(t *testing.T) {
 		t.Errorf("migrate hint on a new queue:\n%s", out)
 	}
 	if !strings.Contains(out, "1 item(s) waiting for you:") ||
-		!strings.Contains(out, filepath.Join(q.root, "4-d.md")+":1: build-review: review the branch, then add tx: approve or tx: revise") {
+		!strings.Contains(out, filepath.Join(q.root, "4-d.md")+":1: build-review: review the branch, then add /approve or /revise") {
 		t.Errorf("review item not in waiting section:\n%s", out)
 	}
 	for _, l := range strings.Split(out, "\n") {

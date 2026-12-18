@@ -115,14 +115,14 @@ func (w Workflow) Events(from string) []string {
 	return evs
 }
 
-// Hint renders the events valid in a state as "tx: a or tx: b".
+// Hint renders the events valid in a state as "/a or /b".
 func (w Workflow) Hint(from string) string {
 	evs := w.Events(from)
 	if len(evs) == 0 {
 		return "no events leave " + from
 	}
 	for i, e := range evs {
-		evs[i] = "tx: " + e
+		evs[i] = "/" + e
 	}
 	if len(evs) == 1 {
 		return evs[0]

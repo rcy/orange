@@ -98,7 +98,7 @@ func (q Queue) advance() (failures int) {
 	type pending struct{ path, event string }
 	var all []pending
 	for _, p := range q.items() {
-		if ev, _ := item.PendingTx(p); ev != "" {
+		if ev, _ := item.PendingEvent(p); ev != "" {
 			all = append(all, pending{p, ev})
 		}
 	}
