@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"bytes"
@@ -10,9 +10,9 @@ import (
 	"time"
 )
 
-func statusOf(q queue) string {
+func statusOf(q Queue) string {
 	var b bytes.Buffer
-	q.writeStatus(&b)
+	q.WriteStatus(&b)
 	return b.String()
 }
 
@@ -133,7 +133,7 @@ func TestWriteStatusLegacy(t *testing.T) {
 		t.Fatal(err)
 	}
 	touch(t, old)
-	out := statusOf(newQueue(root))
+	out := statusOf(New(root))
 	if !strings.Contains(out, "old queue folders found; run 'orange run' to migrate") {
 		t.Errorf("no migrate hint:\n%s", out)
 	}
@@ -160,26 +160,26 @@ func TestWriteStatusUnknownState(t *testing.T) {
 
 func TestStatusQueueDir(t *testing.T) {
 	empty := t.TempDir()
-	if _, err := statusQueueDir("", empty); !errors.Is(err, errNoQueue) {
+	if _, err := StatusDir("", empty); !errors.Is(err, errNoQueue) {
 		t.Errorf("no queue: got %v, want errNoQueue", err)
 	}
-	if _, err := os.Stat(filepath.Join(empty, queueDirName)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("status created %s", queueDirName)
+	if _, err := os.Stat(filepath.Join(empty, DirName)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("status created %s", DirName)
 	}
 
 	root := t.TempDir()
-	qdir := filepath.Join(root, queueDirName)
+	qdir := filepath.Join(root, DirName)
 	sub := filepath.Join(root, "a", "b")
 	for _, d := range []string{qdir, sub} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, err := statusQueueDir("", sub); err != nil || got != qdir {
+	if got, err := StatusDir("", sub); err != nil || got != qdir {
 		t.Errorf("parent queue: got %q, %v; want %q", got, err, qdir)
 	}
 
-	if _, err := statusQueueDir(filepath.Join(empty, "missing"), sub); !errors.Is(err, errNoQueue) {
+	if _, err := StatusDir(filepath.Join(empty, "missing"), sub); !errors.Is(err, errNoQueue) {
 		t.Errorf("missing -dir: got %v, want errNoQueue", err)
 	}
 }

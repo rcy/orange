@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"errors"
@@ -18,17 +18,17 @@ var errNoQueue = errors.New("no .orange/ found here or in any parent directory; 
 // recentDone is how many completed items status lists.
 const recentDone = 5
 
-// statusQueueDir returns the absolute queue directory for status: dir if set
+// StatusDir returns the absolute queue directory for status: dir if set
 // (the -dir flag, which defaults to $AGENTS_DIR), else the nearest .orange/
-// at or above cwd. Unlike resolveQueueDir it never exits, and nothing is
-// created.
-func statusQueueDir(dir, cwd string) (string, error) {
+// at or above cwd. Unlike main's resolveQueueDir it never exits, and nothing
+// is created.
+func StatusDir(dir, cwd string) (string, error) {
 	if dir != "" {
 		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 			return "", fmt.Errorf("%s: %w", dir, errNoQueue)
 		}
 	} else {
-		found, ok := findQueue(cwd)
+		found, ok := Find(cwd)
 		if !ok {
 			return "", errNoQueue
 		}
@@ -68,10 +68,10 @@ func recentlyDone(paths []string, n int) []string {
 	return out
 }
 
-// writeStatus writes the queue's items state by state (in workflow order),
+// WriteStatus writes the queue's items state by state (in workflow order),
 // the completed count with the most recent completions, and what is
 // waiting for you. It changes nothing; an unmigrated queue gets a hint.
-func (q queue) writeStatus(w io.Writer) {
+func (q Queue) WriteStatus(w io.Writer) {
 	fmt.Fprintf(w, "queue: %s\n", q.root)
 	if q.hasLegacyFolders() {
 		fmt.Fprintln(w, "old queue folders found; run 'orange run' to migrate")

@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"fmt"
@@ -18,10 +18,10 @@ const maxSplitDepth = 2
 
 // itemDirs lists the folders that hold items: the queue (in progress) and
 // completed/.
-func (q queue) itemDirs() []string { return []string{q.root, q.completed} }
+func (q Queue) itemDirs() []string { return []string{q.root, q.completed} }
 
 // findItem returns the path of the item named base, in progress or completed.
-func (q queue) findItem(base string) (string, bool) {
+func (q Queue) findItem(base string) (string, bool) {
 	for _, dir := range q.itemDirs() {
 		p := filepath.Join(dir, base+".md")
 		if _, err := os.Stat(p); err == nil {
@@ -33,7 +33,7 @@ func (q queue) findItem(base string) (string, bool) {
 
 // waitingOn returns the item this one must wait for (its `after:`), or ""
 // if it can go ahead because that item is in completed/.
-func (q queue) waitingOn(path string) string {
+func (q Queue) waitingOn(path string) string {
 	fm, err := item.Frontmatter(path)
 	if err != nil || fm["after"] == "" {
 		return ""
@@ -45,7 +45,7 @@ func (q queue) waitingOn(path string) string {
 }
 
 // splitDepth counts the item's ancestors through parent: links.
-func (q queue) splitDepth(path string) int {
+func (q Queue) splitDepth(path string) int {
 	depth := 0
 	for depth < 10 {
 		fm, err := item.Frontmatter(path)
@@ -65,7 +65,7 @@ func (q queue) splitDepth(path string) int {
 // lineageNumbers returns the leading item numbers of the item at path and
 // its ancestors through parent: links, closest first. Names without a
 // leading number are skipped; the walk stops at a missing parent.
-func (q queue) lineageNumbers(path string) []string {
+func (q Queue) lineageNumbers(path string) []string {
 	var nums []string
 	for depth := 0; depth <= 10; depth++ {
 		if m := itemNumber.FindStringSubmatch(filepath.Base(path)); m != nil {
@@ -85,7 +85,7 @@ func (q queue) lineageNumbers(path string) []string {
 }
 
 // childrenOf returns the paths of all items whose parent: is base.
-func (q queue) childrenOf(base string) []string {
+func (q Queue) childrenOf(base string) []string {
 	var kids []string
 	for _, dir := range q.itemDirs() {
 		for _, p := range item.MdFiles(dir) {
@@ -102,7 +102,7 @@ func (q queue) childrenOf(base string) []string {
 // the parent's unused worktree and branch, and moves the parent to state
 // split. The parent itself never changes code. On failure the parent goes
 // to build-blocked with a note.
-func (q queue) splitItem(itemPath string) (err error) {
+func (q Queue) splitItem(itemPath string) (err error) {
 	name := filepath.Base(itemPath)
 	defer func() {
 		if err == nil {
@@ -215,7 +215,7 @@ func (q queue) splitItem(itemPath string) (err error) {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d steps, created in `%s/`. Each is planned only after the one before it is merged.\n\n", len(steps), queueDirName)
+	fmt.Fprintf(&b, "%d steps, created in `%s/`. Each is planned only after the one before it is merged.\n\n", len(steps), DirName)
 	for i, c := range children {
 		fmt.Fprintf(&b, "%d. `%s`\n", i+1, c)
 	}
@@ -237,7 +237,7 @@ var squashedLine = regexp.MustCompile("as `([0-9a-f]{4,})`: (.*)$")
 // finishParent moves a parent in state split whose children are all in
 // completed/ there too (event done), with a summary of what landed.
 // Problems are warnings, not failures: the parent just waits.
-func (q queue) finishParent(path string) error {
+func (q Queue) finishParent(path string) error {
 	name := filepath.Base(path)
 	kids := q.childrenOf(item.Base(name))
 	if len(kids) == 0 {
@@ -274,7 +274,7 @@ func (q queue) finishParent(path string) error {
 
 // stuckChild returns the first child of a split parent that's in a blocked
 // state, and that state, or "", "" if none is.
-func (q queue) stuckChild(parentPath string) (string, string) {
+func (q Queue) stuckChild(parentPath string) (string, string) {
 	for _, k := range q.childrenOf(item.Base(parentPath)) {
 		if filepath.Dir(k) == q.completed {
 			continue

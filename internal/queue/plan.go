@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"encoding/json"
@@ -85,7 +85,7 @@ type planResult struct {
 // sends the item back to plan, reports why, and returns the error.
 // maySplit says whether the planner may split the item (it's below
 // maxSplitDepth).
-func (q queue) planItem(itemPath, prompt string, maySplit bool) (err error) {
+func (q Queue) planItem(itemPath, prompt string, maySplit bool) (err error) {
 	name := filepath.Base(itemPath)
 	var logPath string
 	defer func() {

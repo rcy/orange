@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"errors"
@@ -13,7 +13,7 @@ import (
 	"orange/internal/workflow"
 )
 
-type queue struct {
+type Queue struct {
 	root      string // the queue directory itself: items in progress
 	completed string // finished items (state done)
 
@@ -23,8 +23,8 @@ type queue struct {
 	wf workflow.Workflow // the states and the events that move items between them
 }
 
-func newQueue(dir string) queue {
-	return queue{
+func New(dir string) Queue {
+	return Queue{
 		root:           dir,
 		completed:      filepath.Join(dir, "completed"),
 		wf:             workflow.Default,
@@ -34,21 +34,21 @@ func newQueue(dir string) queue {
 	}
 }
 
-// queueDirName is the queue directory `orange init` creates.
-const queueDirName = ".orange"
+// DirName is the queue directory `orange init` creates.
+const DirName = ".orange"
 
-// initQueue creates the queue in parent/.orange and returns its path. parent
+// Init creates the queue in parent/.orange and returns its path. parent
 // must be inside a git work tree: that repo is where items without `repo:`
 // get built. The queue's churn must never show up in `git status`, which
 // tick's planning tripwire watches: init writes .orange/.gitignore (`*`),
 // so the queue ignores itself. `orange run` and `orange new` never write it,
 // so it can be deleted (or edited) to commit the queue instead.
-func initQueue(parent string) (string, error) {
+func Init(parent string) (string, error) {
 	if _, err := gitutil.Run(parent, "rev-parse", "--show-toplevel"); err != nil {
 		return "", fmt.Errorf("%s is not inside a git repository; run 'git init' first", parent)
 	}
-	dir := filepath.Join(parent, queueDirName)
-	if err := newQueue(dir).setup(); err != nil {
+	dir := filepath.Join(parent, DirName)
+	if err := New(dir).Setup(); err != nil {
 		return "", err
 	}
 	gi := filepath.Join(dir, ".gitignore")
@@ -60,10 +60,10 @@ func initQueue(parent string) (string, error) {
 	return dir, nil
 }
 
-// findQueue returns the nearest .orange directory at or above dir.
-func findQueue(dir string) (string, bool) {
+// Find returns the nearest .orange directory at or above dir.
+func Find(dir string) (string, bool) {
 	for {
-		p := filepath.Join(dir, queueDirName)
+		p := filepath.Join(dir, DirName)
 		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
 			return p, true
 		}
@@ -75,12 +75,12 @@ func findQueue(dir string) (string, bool) {
 	}
 }
 
-// run sets up the queue, checks that claude and git are on PATH, applies
+// Run sets up the queue, checks that claude and git are on PATH, applies
 // the events you added (tx: lines), runs the plan, build, merge and split
 // stages, and prints the waiting list. It returns the number of items that
 // failed or were blocked, or an error if the run could not start.
-func (q queue) run(budget string) (failures int, err error) {
-	if err := q.setup(); err != nil {
+func (q Queue) Run(budget string) (failures int, err error) {
+	if err := q.Setup(); err != nil {
 		return 0, err
 	}
 	for _, bin := range []string{"claude", "git"} {
@@ -173,7 +173,7 @@ func (q queue) run(budget string) (failures int, err error) {
 // per line as "/full/path:LINE: state: what to do". Emacs compilation-mode
 // (and most editors' error parsers) make these lines clickable. LINE is the
 // item's last "## " heading: the newest plan, Blocked or Implemented note.
-func (q queue) printWaiting() {
+func (q Queue) printWaiting() {
 	fmt.Print(waitingBlock(q.waitingLines()))
 }
 
@@ -189,7 +189,7 @@ func waitingBlock(lines []string) string {
 // item waiting on a human, plus split parents with a stuck child.
 // An item ending in a tx: line that isn't valid in its state is listed too,
 // at that line, as is one whose state: is unknown.
-func (q queue) waitingLines() []string {
+func (q Queue) waitingLines() []string {
 	var lines []string
 	for _, p := range q.items() {
 		name, err := q.itemState(p)
@@ -224,10 +224,10 @@ func (q queue) waitingLines() []string {
 // lives.
 const queueGitignore = "# created by orange init: keep the queue out of git\n*\n"
 
-// setup creates the queue's folders and default prompts, and migrates a
+// Setup creates the queue's folders and default prompts, and migrates a
 // queue that still uses the old one-folder-per-state layout. It does not
-// write .gitignore; only init does.
-func (q queue) setup() error {
+//write .gitignore; only init does.
+func (q Queue) Setup() error {
 	for _, d := range []string{q.completed, q.logDir, filepath.Dir(q.planPromptFile)} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
@@ -268,7 +268,7 @@ var legacyFolders = []struct{ dir, state string }{
 }
 
 // hasLegacyFolders reports whether any old state folder exists.
-func (q queue) hasLegacyFolders() bool {
+func (q Queue) hasLegacyFolders() bool {
 	for _, l := range legacyFolders {
 		if fi, err := os.Stat(filepath.Join(q.root, l.dir)); err == nil && fi.IsDir() {
 			return true
@@ -283,7 +283,7 @@ func (q queue) hasLegacyFolders() bool {
 // ends in a pending tx: (which the next advance applies). An item whose
 // name is already taken is left where it is, with a warning. Emptied
 // folders are removed.
-func (q queue) migrate() error {
+func (q Queue) migrate() error {
 	for _, l := range legacyFolders {
 		dir := filepath.Join(q.root, l.dir)
 		for _, p := range item.MdFiles(dir) {

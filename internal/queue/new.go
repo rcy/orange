@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"encoding/json"
@@ -20,7 +20,7 @@ var itemNumber = regexp.MustCompile(`^(\d+)-`)
 
 // nextItemNumber is one more than the highest leading number on any item in
 // the queue or in completed/, or 1 if there are none.
-func (q queue) nextItemNumber() int {
+func (q Queue) nextItemNumber() int {
 	max := 0
 	for _, dir := range q.itemDirs() {
 		for _, p := range item.MdFiles(dir) {
@@ -45,8 +45,8 @@ const slugPrompt = "The work item description is on stdin. Return a short kebab-
 	"(2-5 lowercase words, ASCII letters, digits and dashes only) naming the work. " +
 	"Do not include a number prefix."
 
-// claudeSlug asks Claude, with no tools, in an empty directory, for a slug.
-func (q queue) claudeSlug(desc string) (string, error) {
+// ClaudeSlug asks Claude, with no tools, in an empty directory, for a slug.
+func (q Queue) ClaudeSlug(desc string) (string, error) {
 	tmpDir, err := os.MkdirTemp("", "orange-new-")
 	if err != nil {
 		return "", err
@@ -95,10 +95,10 @@ func (q queue) claudeSlug(desc string) (string, error) {
 	return s, nil
 }
 
-// newItem writes desc to .orange/N-slug.md in state draft and returns its
+// NewItem writes desc to .orange/N-slug.md in state draft and returns its
 // path. If slug fails, the slug comes from the description's first line
 // instead.
-func (q queue) newItem(desc string, slug slugger) (string, error) {
+func (q Queue) NewItem(desc string, slug slugger) (string, error) {
 	desc = strings.TrimSpace(desc)
 	text := item.DescriptionBody(desc)
 	if text == "" {
@@ -128,10 +128,10 @@ func (q queue) newItem(desc string, slug slugger) (string, error) {
 	return path, f.Close()
 }
 
-// editDescription opens $EDITOR (default vi) on a temp file holding
+// EditDescription opens $EDITOR (default vi) on a temp file holding
 // item.NewItemTemplate and returns what was written, trimmed. It returns ""
 // if nothing was written below the frontmatter and heading.
-func editDescription() (string, error) {
+func EditDescription() (string, error) {
 	f, err := os.CreateTemp("", "orange-new-*.md")
 	if err != nil {
 		return "", err

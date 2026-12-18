@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"fmt"
@@ -14,7 +14,7 @@ import (
 
 // itemState returns the item's state: its frontmatter `state:`, or "draft"
 // when there is none (a hand-written file). An unknown value is an error.
-func (q queue) itemState(path string) (string, error) {
+func (q Queue) itemState(path string) (string, error) {
 	fm, err := item.Frontmatter(path)
 	if err != nil {
 		return "", err
@@ -30,11 +30,11 @@ func (q queue) itemState(path string) (string, error) {
 }
 
 // items returns the items in progress: every *.md directly in the queue.
-func (q queue) items() []string { return item.MdFiles(q.root) }
+func (q Queue) items() []string { return item.MdFiles(q.root) }
 
 // itemsIn returns the items in state; for the final state, those in
 // completed/.
-func (q queue) itemsIn(state string) []string {
+func (q Queue) itemsIn(state string) []string {
 	if state == workflow.Final {
 		return item.MdFiles(q.completed)
 	}
@@ -54,7 +54,7 @@ func (q queue) itemsIn(state string) []string {
 // still ends in the tx: line with the old state, or has the new state and
 // its "# State" line, so an event can't fire twice. A failed move to
 // completed/ leaves a done item in the queue; advance sweeps it later.
-func (q queue) fire(path, event string) (string, error) {
+func (q Queue) fire(path, event string) (string, error) {
 	from, err := q.itemState(path)
 	if err != nil {
 		return path, err
@@ -77,7 +77,7 @@ func (q queue) fire(path, event string) (string, error) {
 }
 
 // complete moves a done item into completed/, refusing to overwrite.
-func (q queue) complete(path string) (string, error) {
+func (q Queue) complete(path string) (string, error) {
 	dest := filepath.Join(q.completed, filepath.Base(path))
 	if filepath.Clean(path) == dest {
 		return path, nil
@@ -94,7 +94,7 @@ func (q queue) complete(path string) (string, error) {
 // advance applies every pending "tx:" line in the queue, moves any done
 // item still in the queue to completed/, and returns how many could not be
 // handled.
-func (q queue) advance() (failures int) {
+func (q Queue) advance() (failures int) {
 	type pending struct{ path, event string }
 	var all []pending
 	for _, p := range q.items() {

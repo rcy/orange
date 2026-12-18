@@ -77,6 +77,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"orange/internal/queue"
 )
 
 const usage = `usage:
@@ -130,14 +132,14 @@ func runInit(args []string) {
 	if err != nil {
 		fatalf("%v", err)
 	}
-	dir, err := initQueue(cwd)
+	dir, err := queue.Init(cwd)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	fmt.Printf("queue ready in %s\n", dir)
 	fmt.Printf("write items in %s/ (or 'orange new'), add 'tx: start' at the end of one, then 'orange run'\n",
-		queueDirName)
+		queue.DirName)
 }
 
 func runStatus(args []string) {
@@ -149,11 +151,11 @@ func runStatus(args []string) {
 	if err != nil {
 		fatalf("%v", err)
 	}
-	root, err := statusQueueDir(*dir, cwd)
+	root, err := queue.StatusDir(*dir, cwd)
 	if err != nil {
 		fatalf("%v", err)
 	}
-	newQueue(root).writeStatus(os.Stdout)
+	queue.New(root).WriteStatus(os.Stdout)
 }
 
 func runNew(args []string) {
@@ -161,11 +163,11 @@ func runNew(args []string) {
 	dir := fs.String("dir", os.Getenv("AGENTS_DIR"), "queue directory (default $AGENTS_DIR, else the nearest .orange/)")
 	fs.Parse(args)
 
-	q := newQueue(resolveQueueDir(*dir))
-	if err := q.setup(); err != nil {
+	q := queue.New(resolveQueueDir(*dir))
+	if err := q.Setup(); err != nil {
 		fatalf("%v", err)
 	}
-	desc, err := editDescription()
+	desc, err := queue.EditDescription()
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -173,7 +175,7 @@ func runNew(args []string) {
 		fmt.Fprintln(os.Stderr, "empty description; nothing created")
 		os.Exit(1)
 	}
-	path, err := q.newItem(desc, q.claudeSlug)
+	path, err := q.NewItem(desc, q.ClaudeSlug)
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -186,8 +188,7 @@ func runQueue(args []string) {
 	budget := fs.String("budget", "5", "max USD per implement run (--max-budget-usd)")
 	fs.Parse(args)
 
-	q := newQueue(resolveQueueDir(*dir))
-	failures, err := q.run(*budget)
+	failures, err := queue.New(resolveQueueDir(*dir)).Run(*budget)
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -205,9 +206,9 @@ func resolveQueueDir(dir string) string {
 		if err != nil {
 			fatalf("%v", err)
 		}
-		found, ok := findQueue(cwd)
+		found, ok := queue.Find(cwd)
 		if !ok {
-			fatalf("no %s found here or in any parent directory; run 'orange init'", queueDirName)
+			fatalf("no %s found here or in any parent directory; run 'orange init'", queue.DirName)
 		}
 		dir = found
 	}

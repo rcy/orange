@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"encoding/json"
@@ -68,7 +68,7 @@ type implementResult struct {
 // it commits on the item's branch and moves the item to build-review. If the
 // agent reports it is blocked, or anything fails, it appends a "Blocked"
 // section and moves the item to build-blocked, returning an error.
-func (q queue) implementItem(itemPath, prompt, budget string) (err error) {
+func (q Queue) implementItem(itemPath, prompt, budget string) (err error) {
 	name := filepath.Base(itemPath)
 	var (
 		logPath, wt, branch, slug string

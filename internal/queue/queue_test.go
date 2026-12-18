@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"os"
@@ -19,7 +19,7 @@ func writeItem(t *testing.T, body string) string {
 
 func TestRunMissingTool(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	failures, err := newQueue(t.TempDir()).run("5")
+	failures, err := New(t.TempDir()).Run("5")
 	if err == nil || err.Error() != "claude not found on PATH" {
 		t.Fatalf("run error = %v, want %q", err, "claude not found on PATH")
 	}
@@ -48,10 +48,10 @@ func TestRepoFor(t *testing.T) {
 }
 
 func TestDefaultRepo(t *testing.T) {
-	if got := newQueue("/x/proj/.orange").defaultRepo(); got != "/x/proj" {
+	if got := New("/x/proj/.orange").defaultRepo(); got != "/x/proj" {
 		t.Errorf("defaultRepo = %q, want /x/proj", got)
 	}
-	if got := newQueue("/x/agents").defaultRepo(); got != "" {
+	if got := New("/x/agents").defaultRepo(); got != "" {
 		t.Errorf("defaultRepo = %q, want empty for a non-.orange queue", got)
 	}
 }
@@ -62,21 +62,21 @@ func TestFindQueue(t *testing.T) {
 	if err := os.MkdirAll(deep, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := findQueue(deep); ok {
+	if _, ok := Find(deep); ok {
 		t.Fatal("found a queue before one exists")
 	}
 	want := filepath.Join(root, "a", ".orange")
 	if err := os.Mkdir(want, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := findQueue(deep); !ok || got != want {
-		t.Fatalf("findQueue = %q, %v; want %q", got, ok, want)
+	if got, ok := Find(deep); !ok || got != want {
+		t.Fatalf("Find = %q, %v; want %q", got, ok, want)
 	}
 }
 
 func TestInitQueueOutsideGit(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := initQueue(dir); err == nil {
+	if _, err := Init(dir); err == nil {
 		t.Fatal("init outside a git repo: want error")
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".orange")); !os.IsNotExist(err) {
@@ -89,11 +89,11 @@ func TestInitQueue(t *testing.T) {
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
 		t.Skip("git not available")
 	}
-	dir, err := initQueue(repo)
+	dir, err := Init(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	q := newQueue(dir)
+	q := New(dir)
 	for _, d := range []string{q.completed, q.logDir, filepath.Dir(q.planPromptFile)} {
 		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 			t.Errorf("missing folder %s", d)
@@ -117,7 +117,7 @@ func TestInitQueue(t *testing.T) {
 	if err := os.WriteFile(q.planPromptFile, []byte("mine"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := initQueue(repo); err != nil {
+	if _, err := Init(repo); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(q.planPromptFile); string(b) != "mine" {
@@ -129,15 +129,15 @@ func TestInitQueue(t *testing.T) {
 	}
 }
 
-// A queue set up without initQueue (orange run -dir, $AGENTS_DIR) does not
+// A queue set up without Init (orange run -dir, $AGENTS_DIR) does not
 // get a .gitignore, and deleting one stays deleted across setup.
 func TestQueueSetupIgnoresItself(t *testing.T) {
 	repo := t.TempDir()
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {
 		t.Skip("git not available")
 	}
-	q := newQueue(filepath.Join(repo, "sub", ".orange"))
-	if err := q.setup(); err != nil {
+	q := New(filepath.Join(repo, "sub", ".orange"))
+	if err := q.Setup(); err != nil {
 		t.Fatal(err)
 	}
 	gi := filepath.Join(q.root, ".gitignore")
@@ -147,7 +147,7 @@ func TestQueueSetupIgnoresItself(t *testing.T) {
 	if err := os.WriteFile(gi, []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.setup(); err != nil {
+	if err := q.Setup(); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(gi); string(b) != "mine\n" {

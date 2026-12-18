@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"fmt"
@@ -31,7 +31,7 @@ const defaultBase = "main"
 //  4. Remove the worktree; delete the branch once main's tree is verified
 //     to match it (a squash leaves the branch "unmerged" as far as git -d
 //     knows, so this uses -D only after that check).
-func (q queue) commitItem(itemPath string) (err error) {
+func (q Queue) commitItem(itemPath string) (err error) {
 	name := filepath.Base(itemPath)
 	var (
 		blockedHeading = "Blocked"

@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"errors"
@@ -40,8 +40,8 @@ func repoFor(path, fallback string) (string, error) {
 
 // defaultRepo is the repo for items without `repo:`: the directory holding
 // the queue when the queue is a .orange/ directory, else "" (none).
-func (q queue) defaultRepo() string {
-	if filepath.Base(q.root) == queueDirName {
+func (q Queue) defaultRepo() string {
+	if filepath.Base(q.root) == DirName {
 		return filepath.Dir(q.root)
 	}
 	return ""

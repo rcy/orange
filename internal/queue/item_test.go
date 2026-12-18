@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"os"
@@ -12,7 +12,7 @@ import (
 func TestMigrate(t *testing.T) {
 	ts := fixClock(t)
 	root := t.TempDir()
-	q := newQueue(root)
+	q := New(root)
 	old := func(dir, name, body string) string {
 		p := filepath.Join(root, dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -28,7 +28,7 @@ func TestMigrate(t *testing.T) {
 	write(t, filepath.Join(root, "d.md"), "new d\n")
 	old("7-BUILD-REVIEW", "notes.txt", "") // emptied of items but not empty: kept
 
-	if err := q.setup(); err != nil {
+	if err := q.Setup(); err != nil {
 		t.Fatal(err)
 	}
 	a := readFile(t, filepath.Join(root, "a.md"))
@@ -60,7 +60,7 @@ func TestMigrate(t *testing.T) {
 	for _, p := range append(q.items(), item.MdFiles(q.completed)...) {
 		before[p] = readFile(t, p)
 	}
-	if err := q.setup(); err != nil {
+	if err := q.Setup(); err != nil {
 		t.Fatal(err)
 	}
 	after := append(q.items(), item.MdFiles(q.completed)...)

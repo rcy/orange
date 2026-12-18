@@ -1,4 +1,4 @@
-package main
+package queue
 
 import (
 	"errors"
@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-func newTestQueue(t *testing.T) queue {
+func newTestQueue(t *testing.T) Queue {
 	t.Helper()
-	q := newQueue(t.TempDir())
-	if err := q.setup(); err != nil {
+	q := New(t.TempDir())
+	if err := q.Setup(); err != nil {
 		t.Fatal(err)
 	}
 	return q
@@ -42,7 +42,7 @@ func TestNewItem(t *testing.T) {
 	q := newTestQueue(t)
 	fake := func(string) (string, error) { return "Fix Login!", nil }
 
-	p1, err := q.newItem("Fix the login page\n\nIt is broken.", fake)
+	p1, err := q.NewItem("Fix the login page\n\nIt is broken.", fake)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestNewItem(t *testing.T) {
 	}
 
 	// The description's own frontmatter gets state: merged in.
-	p2, err := q.newItem("---\nrepo: ~/app\n---\nAnother thing", fake)
+	p2, err := q.NewItem("---\nrepo: ~/app\n---\nAnother thing", fake)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestNewItem(t *testing.T) {
 	}
 
 	failing := func(string) (string, error) { return "", errors.New("no claude") }
-	p3, err := q.newItem("Add Dark Mode\nsoon", failing)
+	p3, err := q.NewItem("Add Dark Mode\nsoon", failing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestNewItem(t *testing.T) {
 
 	// Template-shaped input: the heading stays, and the fallback slug comes
 	// from the body, not from --- or the heading.
-	p4, err := q.newItem("---\ntest: make test\n---\n\n# brief description of the work\n\nFix the login page", failing)
+	p4, err := q.NewItem("---\ntest: make test\n---\n\n# brief description of the work\n\nFix the login page", failing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,10 +91,10 @@ func TestNewItem(t *testing.T) {
 		t.Fatalf("content = %q", got)
 	}
 
-	if _, err := q.newItem("  \n", fake); err == nil {
+	if _, err := q.NewItem("  \n", fake); err == nil {
 		t.Fatal("empty description: want error")
 	}
-	if _, err := q.newItem("---\ntest: make test\n---\n\n# brief description of the work\n", fake); err == nil {
+	if _, err := q.NewItem("---\ntest: make test\n---\n\n# brief description of the work\n", fake); err == nil {
 		t.Fatal("template-only description: want error")
 	}
 	if n := len(q.itemsIn("draft")); n != 4 {
@@ -108,7 +108,7 @@ func TestEditDescription(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("EDITOR", script)
-	got, err := editDescription()
+	got, err := EditDescription()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestEditDescription(t *testing.T) {
 
 	// Saving the template unchanged counts as empty.
 	t.Setenv("EDITOR", "true")
-	got, err = editDescription()
+	got, err = EditDescription()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestEditDescription(t *testing.T) {
 	}
 
 	t.Setenv("EDITOR", "false")
-	if _, err := editDescription(); err == nil {
+	if _, err := EditDescription(); err == nil {
 		t.Fatal("EDITOR=false: want error")
 	}
 }
