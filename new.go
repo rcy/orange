@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -164,28 +163,4 @@ func editDescription() (string, error) {
 		return "", nil
 	}
 	return item.CleanDescription(string(data)), nil
-}
-
-func runNew(args []string) {
-	fs := flag.NewFlagSet("orange new", flag.ExitOnError)
-	dir := fs.String("dir", os.Getenv("AGENTS_DIR"), "queue directory (default $AGENTS_DIR, else the nearest .orange/)")
-	fs.Parse(args)
-
-	q := newQueue(resolveQueueDir(*dir))
-	if err := q.setup(); err != nil {
-		fatalf("%v", err)
-	}
-	desc, err := editDescription()
-	if err != nil {
-		fatalf("%v", err)
-	}
-	if desc == "" {
-		fmt.Fprintln(os.Stderr, "empty description; nothing created")
-		os.Exit(1)
-	}
-	path, err := q.newItem(desc, q.claudeSlug)
-	if err != nil {
-		fatalf("%v", err)
-	}
-	fmt.Printf("created %s\n", path)
 }

@@ -17,6 +17,17 @@ func writeItem(t *testing.T, body string) string {
 	return p
 }
 
+func TestRunMissingTool(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	failures, err := newQueue(t.TempDir()).run("5")
+	if err == nil || err.Error() != "claude not found on PATH" {
+		t.Fatalf("run error = %v, want %q", err, "claude not found on PATH")
+	}
+	if failures != 0 {
+		t.Errorf("failures = %d, want 0", failures)
+	}
+}
+
 func TestRepoFor(t *testing.T) {
 	repo := t.TempDir()
 	if err := exec.Command("git", "init", "-q", repo).Run(); err != nil {

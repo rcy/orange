@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -123,20 +122,4 @@ func (q queue) writeStatus(w io.Writer) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprint(w, waitingBlock(q.waitingLines()))
-}
-
-func runStatus(args []string) {
-	fs := flag.NewFlagSet("orange status", flag.ExitOnError)
-	dir := fs.String("dir", os.Getenv("AGENTS_DIR"), "queue directory (default $AGENTS_DIR, else the nearest .orange/)")
-	fs.Parse(args)
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		fatalf("%v", err)
-	}
-	root, err := statusQueueDir(*dir, cwd)
-	if err != nil {
-		fatalf("%v", err)
-	}
-	newQueue(root).writeStatus(os.Stdout)
 }
