@@ -1,6 +1,6 @@
 // Package queue is the .orange/ work queue: the items in progress, plus
 // completed/, logs/ and prompts/. It applies internal/workflow's transitions
-// to item files. Queue.Run applies pending tx: lines and then runs the plan,
+// to item files. Queue.Run applies pending /event lines and then runs the plan,
 // build, merge and split stages. The package also covers status
 // (WriteStatus), new items (NewItem, ClaudeSlug, EditDescription), and Init
 // and Find.
@@ -85,7 +85,7 @@ func Find(dir string) (string, bool) {
 }
 
 // Run sets up the queue, checks that claude and git are on PATH, applies
-// the events you added (tx: lines), runs the plan, build, merge and split
+// the events you added (/event lines), runs the plan, build, merge and split
 // stages, and prints the waiting list. It returns the number of items that
 // failed or were blocked, or an error if the run could not start.
 func (q Queue) Run(budget string) (failures int, err error) {
@@ -107,7 +107,7 @@ func (q Queue) Run(budget string) (failures int, err error) {
 		return 0, err
 	}
 
-	// Apply the events you added (tx: lines) first, so an item you approved
+	// Apply the events you added (/event lines) first, so an item you approved
 	// is picked up by its stage in this same run.
 	failures = q.advance()
 
@@ -196,7 +196,7 @@ func waitingBlock(lines []string) string {
 
 // waitingLines returns one "/full/path:LINE: state: what to do" line per
 // item waiting on a human, plus split parents with a stuck child.
-// An item ending in a tx: line that isn't valid in its state is listed too,
+// An item ending in an /event line that isn't valid in its state is listed too,
 // at that line, as is one whose state: is unknown.
 func (q Queue) waitingLines() []string {
 	var lines []string
@@ -289,7 +289,8 @@ func (q Queue) hasLegacyFolders() bool {
 // migrate moves items out of the old state folders: into the queue, or into
 // completed/ from A--done/. The folder was the item's state, so it becomes
 // the frontmatter state:, recorded with a "# State" line unless the item
-// ends in a pending tx: (which the next advance applies). An item whose
+// ends in a pending event line (/event, or a legacy tx:), which the next
+// advance applies. An item whose
 // name is already taken is left where it is, with a warning. Emptied
 // folders are removed.
 func (q Queue) migrate() error {

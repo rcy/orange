@@ -4,15 +4,16 @@
 // moves from one state to the next only through a named event, and every
 // move is recorded at the end of the item as a pair:
 //
-//	tx: approve
+//	/approve
 //
 //	# State build 2026-12-16 01:34
 //
-// You fire an event by adding "tx: <event>" as the item's last non-blank
-// line; `orange run` applies it: it sets state: in the frontmatter and
-// appends the "# State" line, so the tx: line is no longer last and never
-// fires twice. orange run fires its own events (claiming, finishing,
-// failing) the same way. The tx:/# State pairs are the item's history.
+// You fire an event by adding "/<event>" as the item's last non-blank line
+// (a legacy "tx: <event>" line works too); `orange run` applies it: it sets
+// state: in the frontmatter and appends the "# State" line, so the event
+// line is no longer last and never fires twice. orange run fires its own
+// events (claiming, finishing, failing) the same way. The pairs of /event
+// and # State lines are the item's history.
 //
 // The table is plain data so it could later be loaded from a file (YAML or
 // the like); for now it is Default.

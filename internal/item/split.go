@@ -73,7 +73,7 @@ func ParseSteps(path string) ([]Step, error) {
 			steps = append(steps, Step{Title: title})
 			continue
 		}
-		if IsRecord(l) { // tx:/state: lines after the section
+		if IsRecord(l) { // /event and # State records after the section
 			continue
 		}
 		body = append(body, l)
@@ -105,7 +105,7 @@ func FormatSplit(reason string, steps []Step) string {
 func Base(name string) string { return strings.TrimSuffix(filepath.Base(name), ".md") }
 
 // Request returns the item's body before its first "## " heading,
-// without the frontmatter or tx:/# State records: the original request.
+// without the frontmatter or /event and # State records: the original request.
 func Request(path string) string {
 	data, err := os.ReadFile(path)
 	if err != nil {

@@ -51,7 +51,7 @@ func (q Queue) itemsIn(state string) []string {
 // state: one atomic rewrite sets the new state and records the move. An
 // item reaching the final state then moves to completed/; fire returns the
 // item's path afterwards. Because the rewrite is atomic, the file either
-// still ends in the tx: line with the old state, or has the new state and
+// still ends in the event line with the old state, or has the new state and
 // its "# State" line, so an event can't fire twice. A failed move to
 // completed/ leaves a done item in the queue; advance sweeps it later.
 func (q Queue) fire(path, event string) (string, error) {
@@ -91,9 +91,9 @@ func (q Queue) complete(path string) (string, error) {
 	return dest, nil
 }
 
-// advance applies every pending "tx:" line in the queue, moves any done
-// item still in the queue to completed/, and returns how many could not be
-// handled.
+// advance applies every pending "/event" line (or legacy "tx:" line) in the
+// queue, moves any done item still in the queue to completed/, and returns
+// how many could not be handled.
 func (q Queue) advance() (failures int) {
 	type pending struct{ path, event string }
 	var all []pending

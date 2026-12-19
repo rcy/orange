@@ -1,5 +1,5 @@
 // Package item reads and writes a work item's markdown file: its
-// frontmatter, appended sections, and the trailing tx:/# State records.
+// frontmatter, appended sections, and the trailing /event and # State records.
 package item
 
 import (
@@ -136,8 +136,8 @@ var (
 	eventLine  = regexp.MustCompile(`^/([A-Za-z][A-Za-z0-9_-]*)$`)
 )
 
-// IsRecord reports whether line is an event record ("tx: event" or
-// "/event"), a "# State" line, or a legacy "state:" record (written before
+// IsRecord reports whether line is an event record ("/event", or a legacy
+// "tx: event"), a "# State" line, or a legacy "state:" record (written before
 // states moved to the frontmatter).
 func IsRecord(line string) bool {
 	l := strings.TrimSpace(line)

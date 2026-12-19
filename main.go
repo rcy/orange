@@ -8,7 +8,7 @@
 //	orange new    open $EDITOR for a description of the work, then save it
 //	              as .orange/N-slug.md (N is the next item number; Claude
 //	              names the slug)
-//	orange run    apply the events you added (tx: lines), then process every
+//	orange run    apply the events you added (/event lines), then process every
 //	              item in states plan, build, merge and split, then exit
 //	orange version
 //	              print the build's version and commit (also -version,
@@ -19,33 +19,34 @@
 // its frontmatter, and it moves between states only through an event. Each
 // move is recorded at the end of the item:
 //
-//	tx: approve
+//	/approve
 //
 //	# State build 2026-12-16 01:34
 //
-// To move an item, add "tx: <event>" as its last line; the next 'orange run'
-// applies it and appends the "# State" line. orange run records its own
-// moves the same way, so each item keeps its history. Editing state: by hand
-// still works, but leaves no record.
+// To move an item, add a "/<event>" line (e.g. "/approve") as its last line;
+// the next 'orange run' applies it and appends the "# State" line. An older
+// "tx: <event>" line is still read. orange run records its own moves the
+// same way, so each item keeps its history. Editing state: by hand still
+// works, but leaves no record.
 //
 // The states (yours are the ones orange run waits on):
 //
-//	draft          you write it; tx: start sends it to plan
+//	draft          you write it; /start sends it to plan
 //	plan           orange run claims it (start)
 //	planning       orange run: Claude is planning it in the item's worktree;
 //	               done (to review) or fail (back to plan)
-//	plan-review    your turn: tx: approve, or add ## Feedback and tx: revise
+//	plan-review    your turn: /approve, or add ## Feedback and /revise
 //	build          orange run claims a plan (start), or splits a split (split)
 //	split          orange run: an approved split waits here until its steps land
 //	building       orange run: Claude is implementing it in the worktree;
 //	               done (to review) or blocked
 //	build-blocked  your turn: questions, a failed run, or a merge conflict;
-//	               tx: retry
+//	               /retry
 //	build-review   your turn: implemented and committed on the item's
 //	               branch; the Implemented note links to a diff of the
-//	               branch in logs/; tx: approve to merge, or tx: revise
+//	               branch in logs/; /approve to merge, or /revise
 //	merge          orange run lands it on main (no agent): done, or blocked
-//	merge-blocked  your turn: the merge couldn't go ahead safely; tx: retry
+//	merge-blocked  your turn: the merge couldn't go ahead safely; /retry
 //	done           squashed into main; worktree and branch removed; the
 //	               item is in completed/
 //
@@ -73,8 +74,8 @@
 //
 //	internal/workflow  the state machine: its states, events and transition
 //	                   table
-//	internal/item      reading and writing item files: frontmatter, tx:
-//	                   lines and # State records
+//	internal/item      reading and writing item files: frontmatter,
+//	                   /event lines and # State records
 //	internal/queue     the queue: orange run's stages (plan, implement,
 //	                   merge, split), status, new items and init
 //	internal/agent     the sandboxed claude -p runs

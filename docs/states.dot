@@ -1,7 +1,8 @@
 // Orange queue: an item's state is `state:` in its frontmatter; events move
 // items between states. Items in progress live in .orange/; done items move
 // to .orange/completed/.
-// Edge labels are event names (the "tx: <event>" line recorded in the item);
+// Edge labels are event names (the "/<event>" line recorded in the item;
+// older items may have "tx: <event>");
 // the table itself is workflow.Default in internal/workflow/workflow.go.
 // Render: dot -Tsvg states.dot -o states.svg
 //
@@ -12,7 +13,7 @@
 //   gray, dashed     tick-owned, work in progress
 // Edge style  = who fires the event:
 //   solid black  tick
-//   bold green   me (add "tx: <event>" at the end of the item)
+//   bold green   me (add "/<event>" at the end of the item)
 digraph orange {
   rankdir=LR;
   node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11];
