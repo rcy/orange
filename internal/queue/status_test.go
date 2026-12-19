@@ -57,6 +57,21 @@ func TestWriteStatus(t *testing.T) {
 		!strings.Contains(out, filepath.Join(q.root, "4-d.md")+":1: build-review: review the branch, then add /approve or /revise") {
 		t.Errorf("review item not in waiting section:\n%s", out)
 	}
+	wi := strings.Index(out, "waiting for you:")
+	di := strings.Index(out, "\n2 draft(s):\n")
+	if di < 0 || di < wi {
+		t.Errorf("drafts block missing or before waiting block:\n%s", out)
+	}
+	drafts := out[di:]
+	for _, n := range []string{"1-a.md", "2-b.md"} {
+		want := filepath.Join(q.root, n) + ":1: draft: add /start when ready\n"
+		if !strings.Contains(drafts, want) {
+			t.Errorf("missing %q in drafts block:\n%s", want, out)
+		}
+	}
+	if strings.Contains(drafts, "3-c.md") {
+		t.Errorf("non-draft in drafts block:\n%s", out)
+	}
 	for _, l := range strings.Split(out, "\n") {
 		if strings.HasPrefix(l, "tick:") || strings.HasPrefix(l, "orange:") {
 			t.Errorf("prefixed line %q", l)
@@ -123,6 +138,19 @@ func TestWriteStatusEmpty(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "draft(s):") {
+		t.Errorf("drafts block on an empty queue:\n%s", out)
+	}
+}
+
+func TestWriteStatusDraftHeadingLine(t *testing.T) {
+	q := newTestQueue(t)
+	p := filepath.Join(q.root, "1-a.md")
+	write(t, p, "---\nstate: draft\n---\nx\n## Notes\ny\n")
+	out := statusOf(q)
+	if want := p + ":5: draft: add /start when ready\n"; !strings.Contains(out, want) {
+		t.Errorf("missing %q in:\n%s", want, out)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"orange/internal/item"
@@ -69,8 +70,9 @@ func recentlyDone(paths []string, n int) []string {
 }
 
 // WriteStatus writes the queue's items state by state (in workflow order),
-// the completed count with the most recent completions, and what is
-// waiting for you. It changes nothing; an unmigrated queue gets a hint.
+// the completed count with the most recent completions, what is waiting
+// for you, and the drafts with their full paths. It changes nothing; an
+// unmigrated queue gets a hint.
 func (q Queue) WriteStatus(w io.Writer) {
 	fmt.Fprintf(w, "queue: %s\n", q.root)
 	if q.hasLegacyFolders() {
@@ -122,4 +124,29 @@ func (q Queue) WriteStatus(w io.Writer) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprint(w, waitingBlock(q.waitingLines()))
+	if drafts := draftsBlock(q.draftLines()); drafts != "" {
+		fmt.Fprintln(w)
+		fmt.Fprint(w, drafts)
+	}
+}
+
+// draftLines returns one "/full/path:LINE: draft: add /event when ready"
+// line per draft (items with state: draft or no state: at all), so drafts
+// can be opened straight from the status output. Drafts are not waiting:
+// a person moves them along when they choose, so orange run doesn't list them.
+func (q Queue) draftLines() []string {
+	var lines []string
+	for _, p := range q.itemsIn("draft") {
+		lines = append(lines, fmt.Sprintf("%s:%d: draft: add %s when ready",
+			p, item.LastHeadingLine(p), q.wf.Hint("draft")))
+	}
+	return lines
+}
+
+// draftsBlock formats draftLines for status; it is empty when there are none.
+func draftsBlock(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d draft(s):\n%s\n", len(lines), strings.Join(lines, "\n"))
 }
