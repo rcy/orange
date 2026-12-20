@@ -114,9 +114,11 @@ func TestWalk(t *testing.T) {
 		{"blocked", engine, "build-blocked"},
 		{"retry", me, "build"},
 		{"start", engine, "building"},
-		{"done", engine, "build-review"},
-		{"approve", me, "merge"},
-		{"done", engine, "done"},
+		{"done", engine, "review"},
+		{"revise", me, "build"},
+		{"start", engine, "building"},
+		{"done", engine, "review"},
+		{"merged", engine, "done"},
 	} {
 		from := it.State
 		evs := must(t, it, Fire{ID: it.ID, Event: step.event, Actor: step.actor, ExpectState: from})
@@ -130,6 +132,51 @@ func TestWalk(t *testing.T) {
 	}
 	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine}); !errors.Is(err, ErrBadEvent) {
 		t.Errorf("event out of done: %v, want ErrBadEvent", err)
+	}
+}
+
+// TestPlanBlocked: a failed planning run waits for you instead of going
+// straight back to plan.
+func TestPlanBlocked(t *testing.T) {
+	it := newItem(t)
+	for _, f := range []Fire{
+		{ID: it.ID, Event: "start", Actor: me},
+		{ID: it.ID, Event: "start", Actor: engine},
+		{ID: it.ID, Event: "fail", Actor: engine, Note: &Section{Kind: "blocked", Body: "the agent failed"}},
+	} {
+		must(t, it, f)
+	}
+	if it.State != "plan-blocked" {
+		t.Fatalf("after a failed plan: %s, want plan-blocked", it.State)
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "retry", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("engine retries: %v, want ErrNotAllowed", err)
+	}
+	must(t, it, Fire{ID: it.ID, Event: "retry", Actor: me})
+	if it.State != "plan" {
+		t.Errorf("after retry: %s, want plan", it.State)
+	}
+}
+
+// TestMergedByEither: you can say a branch was merged, as the engine can.
+func TestMergedByEither(t *testing.T) {
+	it := newItem(t)
+	for _, f := range []Fire{
+		{ID: it.ID, Event: "start", Actor: me},
+		{ID: it.ID, Event: "start", Actor: engine},
+		{ID: it.ID, Event: "done", Actor: engine},
+		{ID: it.ID, Event: "approve", Actor: me},
+		{ID: it.ID, Event: "start", Actor: engine},
+		{ID: it.ID, Event: "done", Actor: engine},
+	} {
+		must(t, it, f)
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "revise", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("engine revises: %v, want ErrNotAllowed", err)
+	}
+	must(t, it, Fire{ID: it.ID, Event: "merged", Actor: me, ExpectState: "review"})
+	if it.State != "done" {
+		t.Errorf("after merged: %s", it.State)
 	}
 }
 

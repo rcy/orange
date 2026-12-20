@@ -36,7 +36,7 @@ func New(dir string) Queue {
 	return Queue{
 		root:           dir,
 		completed:      filepath.Join(dir, "completed"),
-		wf:             workflow.Default,
+		wf:             workflow.Legacy,
 		logDir:         filepath.Join(dir, "logs"),
 		planPromptFile: filepath.Join(dir, "prompts", "plan.md"),
 		implPromptFile: filepath.Join(dir, "prompts", "implement.md"),

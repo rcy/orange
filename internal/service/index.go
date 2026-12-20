@@ -193,7 +193,7 @@ func (x *index) view(it *Item) Item {
 	v.Sections = append([]Section{}, it.Sections...)
 	v.History = append([]Change{}, it.History...)
 	st, _ := x.wf.State(it.State)
-	v.Owner = domain.OwnerKind(st.Owner)
+	v.Owner = workflow.OwnerKind(st.Owner)
 	v.Waiting = v.Owner == domain.KindHuman
 	v.Events = x.wf.Events(it.State)
 	if v.Events == nil {

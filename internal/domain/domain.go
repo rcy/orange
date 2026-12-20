@@ -7,8 +7,9 @@
 // A Repo is a remote orange works on, registered by name (rcy.sh/test). An
 // Item is one piece of work in a repo, numbered per repo, that moves through
 // workflow.Default's states only by Fire. Every Fire names an Actor, and an
-// actor may only fire events that leave states it owns: humans the states
-// waiting on a human, the engine the rest.
+// actor may only fire the events the workflow allows it to: by default
+// those that leave states it owns (humans the states waiting on a human,
+// the engine the rest), and some shared ones (merged).
 //
 // Repos and items are identified by random IDs, chosen by whoever issues the
 // creating command, and events refer to other aggregates by ID (an item's
@@ -22,6 +23,8 @@ import (
 	"errors"
 
 	"github.com/rcy/evoke"
+
+	"orange/internal/workflow"
 )
 
 // Errors commands fail with; callers match them with errors.Is.
@@ -34,11 +37,11 @@ var (
 	ErrConflict   = errors.New("item is not in the expected state") // ExpectState didn't match
 )
 
-// Actor kinds. workflow.State.Owner says which one owns a state: "human"
-// states belong to KindHuman, "tick" states to KindEngine.
+// Actor kinds: the same as the workflow's, which says who may fire each
+// event (workflow.Workflow.Allowed) and who acts next in each state.
 const (
-	KindHuman  = "human"
-	KindEngine = "engine"
+	KindHuman  = workflow.Human
+	KindEngine = workflow.Engine
 )
 
 // Actor is who issued a command: Kind, who exactly (ID, e.g. a user name or
