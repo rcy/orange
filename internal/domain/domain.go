@@ -10,16 +10,17 @@
 // actor may only fire events that leave states it owns: humans the states
 // waiting on a human, the engine the rest.
 //
-// Aggregate IDs are derived from names (RepoID, ItemID), so registering a
-// repo twice, or creating the same item number twice, is rejected by the
-// aggregate itself.
+// Repos and items are identified by random IDs, chosen by whoever issues the
+// creating command, and events refer to other aggregates by ID (an item's
+// RepoID), never by name, so a name can change without changing identity.
+// The aggregates refuse to be created twice, but unique repo names and
+// per-repo item numbers span aggregates: the service, which applies every
+// command one at a time, enforces them.
 package domain
 
 import (
 	"errors"
-	"strconv"
 
-	"github.com/google/uuid"
 	"github.com/rcy/evoke"
 )
 
@@ -46,17 +47,6 @@ type Actor struct {
 	Kind   string `json:"kind"`
 	ID     string `json:"id,omitempty"`
 	Source string `json:"source,omitempty"`
-}
-
-// namespace makes the name-derived IDs unique to orange.
-var namespace = uuid.MustParse("6f72616e-6765-4f72-8167-650000000000")
-
-// RepoID is the aggregate ID of the repo named name.
-func RepoID(name string) uuid.UUID { return uuid.NewSHA1(namespace, []byte("repo:"+name)) }
-
-// ItemID is the aggregate ID of item number n in the repo named repo.
-func ItemID(repo string, n int) uuid.UUID {
-	return uuid.NewSHA1(namespace, []byte("item:"+repo+"#"+strconv.Itoa(n)))
 }
 
 // RegisterEvents makes every domain event decodable by the store. Events

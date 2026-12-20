@@ -11,15 +11,16 @@ import (
 	"orange/internal/workflow"
 )
 
-// ItemCreated: a new item, in the workflow's first state (draft).
+// ItemCreated: a new item in the repo RepoID, in the workflow's first state
+// (draft).
 type ItemCreated struct {
-	Repo   string `json:"repo"`
-	Number int    `json:"number"`
-	Slug   string `json:"slug"`
-	Title  string `json:"title"`
-	Body   string `json:"body"`
-	State  string `json:"state"`
-	Actor  Actor  `json:"actor"`
+	RepoID uuid.UUID `json:"repo_id"`
+	Number int       `json:"number"`
+	Slug   string    `json:"slug"`
+	Title  string    `json:"title"`
+	Body   string    `json:"body"`
+	State  string    `json:"state"`
+	Actor  Actor     `json:"actor"`
 }
 
 // ItemFieldSet: one of ItemFields changed.
@@ -55,9 +56,11 @@ type Section struct {
 // or base means the repo's.
 var ItemFields = []string{"title", "test", "base"}
 
-// CreateItem creates item Number in Repo. The service picks the number.
+// CreateItem creates item ID (a new random ID), numbered Number in the repo
+// RepoID. The service picks the number.
 type CreateItem struct {
-	Repo   string
+	ID     uuid.UUID
+	RepoID uuid.UUID
 	Number int
 	Slug   string
 	Title  string
@@ -65,7 +68,7 @@ type CreateItem struct {
 	Actor  Actor
 }
 
-func (c CreateItem) AggregateID() uuid.UUID { return ItemID(c.Repo, c.Number) }
+func (c CreateItem) AggregateID() uuid.UUID { return c.ID }
 
 // SetItemField sets one of ItemFields.
 type SetItemField struct {
@@ -141,16 +144,16 @@ func (it *Item) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 
 func (it *Item) create(c CreateItem) ([]evoke.Event, error) {
 	if it.Created {
-		return nil, fmt.Errorf("item %s#%d: %w", c.Repo, c.Number, ErrExists)
+		return nil, fmt.Errorf("item %s: %w", c.ID, ErrExists)
 	}
-	if c.Repo == "" || c.Number < 1 || c.Slug == "" || strings.TrimSpace(c.Title) == "" {
+	if c.RepoID == uuid.Nil || c.Number < 1 || c.Slug == "" || strings.TrimSpace(c.Title) == "" {
 		return nil, fmt.Errorf("item needs a repo, a number, a slug and a title: %w", ErrInvalid)
 	}
 	if len(it.WF.States) == 0 {
 		return nil, fmt.Errorf("item: no workflow: %w", ErrInvalid)
 	}
 	return []evoke.Event{ItemCreated{
-		Repo: c.Repo, Number: c.Number, Slug: c.Slug, Title: c.Title, Body: c.Body,
+		RepoID: c.RepoID, Number: c.Number, Slug: c.Slug, Title: c.Title, Body: c.Body,
 		State: it.WF.States[0].Name, Actor: c.Actor,
 	}}, nil
 }
@@ -158,7 +161,7 @@ func (it *Item) create(c CreateItem) ([]evoke.Event, error) {
 func (it *Item) fire(c Fire) ([]evoke.Event, error) {
 	from := it.State
 	if c.ExpectState != "" && c.ExpectState != from {
-		return nil, fmt.Errorf("%s#%d is in %s, not %s: %w", it.Repo, it.Number, from, c.ExpectState, ErrConflict)
+		return nil, fmt.Errorf("item #%d is in %s, not %s: %w", it.Number, from, c.ExpectState, ErrConflict)
 	}
 	to, ok := it.WF.Next(from, c.Event)
 	if !ok {

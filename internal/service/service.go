@@ -205,7 +205,7 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 		os.RemoveAll(tmp)
 		return Repo{}, Clone{}, err
 	}
-	repo, err := s.registerRepo(r, base, test)
+	repo, err := s.registerRepo(uuid.New(), r, base, test)
 	if err != nil {
 		os.RemoveAll(dir) // the clone just made; nothing else uses it yet
 		return Repo{}, Clone{}, err
@@ -214,11 +214,16 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 	return repo, Clone{Dir: dir, Base: base, Commit: commit, Subject: subject}, nil
 }
 
-// registerRepo records r's registration. AddRepo clones it first.
-func (s *Service) registerRepo(r remote.Remote, base, test string) (Repo, error) {
+// registerRepo records r's registration as a new repo with id. AddRepo
+// clones it first. Names are unique; checking under s.mu makes that
+// reliable, since every command goes through it.
+func (s *Service) registerRepo(id uuid.UUID, r remote.Remote, base, test string) (Repo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.repos.Handle(domain.RegisterRepo{Name: r.Name, Forge: r.Forge, URL: r.URL, Base: base, Test: test}); err != nil {
+	if _, err := s.idx.repo(r.Name); err == nil {
+		return Repo{}, fmt.Errorf("repo %s: %w", r.Name, domain.ErrExists)
+	}
+	if err := s.repos.Handle(domain.RegisterRepo{ID: id, Name: r.Name, Forge: r.Forge, URL: r.URL, Base: base, Test: test}); err != nil {
 		return Repo{}, clean(err)
 	}
 	return s.idx.repo(r.Name)
@@ -228,7 +233,11 @@ func (s *Service) registerRepo(r remote.Remote, base, test string) (Repo, error)
 func (s *Service) SetRepoField(repo, key, value string) (Repo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.repos.Handle(domain.SetRepoField{Repo: repo, Key: key, Value: value}); err != nil {
+	r, err := s.idx.repo(repo)
+	if err != nil {
+		return Repo{}, err
+	}
+	if err := s.repos.Handle(domain.SetRepoField{ID: r.ID, Key: key, Value: value}); err != nil {
 		return Repo{}, clean(err)
 	}
 	return s.idx.repo(repo)
@@ -240,17 +249,19 @@ func (s *Service) Repos() []Repo { return s.idx.repoList() }
 // Repo returns the repo named name.
 func (s *Service) Repo(name string) (Repo, error) { return s.idx.repo(name) }
 
-// CreateItem adds a draft to repo, numbered after the repo's last item and
-// named from its title.
+// CreateItem adds a draft to repo with a new ID, numbered after the repo's
+// last item (under s.mu, so numbers are unique) and named from its title.
 func (s *Service) CreateItem(repo, title, body string, by domain.Actor) (Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.idx.repo(repo); err != nil {
+	r, err := s.idx.repo(repo)
+	if err != nil {
 		return Item{}, err
 	}
 	title = strings.TrimSpace(title)
-	n := s.idx.nextNumber(repo)
-	cmd := domain.CreateItem{Repo: repo, Number: n, Slug: item.FallbackSlug(title), Title: title, Body: strings.TrimSpace(body), Actor: by}
+	n := s.idx.nextNumber(r.ID)
+	cmd := domain.CreateItem{ID: uuid.New(), RepoID: r.ID, Number: n, Slug: item.FallbackSlug(title),
+		Title: title, Body: strings.TrimSpace(body), Actor: by}
 	if err := s.items.Handle(cmd); err != nil {
 		return Item{}, clean(err)
 	}

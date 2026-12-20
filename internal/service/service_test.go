@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"orange/internal/domain"
 	"orange/internal/remote"
 )
@@ -84,6 +86,11 @@ func TestRepos(t *testing.T) {
 	if _, _, err := s.AddRepo(tr, "", ""); !errors.Is(err, domain.ErrExists) {
 		t.Errorf("add twice: %v, want ErrExists", err)
 	}
+	// The name check AddRepo makes before cloning is repeated under the
+	// lock when recording, where a fresh ID wouldn't stop a duplicate.
+	if _, err := s.registerRepo(uuid.New(), tr, "main", ""); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("register a taken name with a new ID: %v, want ErrExists", err)
+	}
 
 	app := remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "trunk")}
 	if r, _, err := s.AddRepo(app, "", ""); err != nil || r.Base != "trunk" {
@@ -149,6 +156,10 @@ func TestItems(t *testing.T) {
 	c, _ := s.CreateItem("app", "Other repo", "", me)
 	if a.Number != 1 || b.Number != 2 || c.Number != 1 {
 		t.Errorf("numbers %d %d %d, want 1 2 1 (per repo)", a.Number, b.Number, c.Number)
+	}
+	repo, _ := s.Repo("rcy.sh/test")
+	if a.RepoID != repo.ID || a.Repo != "rcy.sh/test" || a.ID == b.ID {
+		t.Errorf("item %s in repo %s (%s), want repo %s", a.ID, a.RepoID, a.Repo, repo.ID)
 	}
 	if a.Slug != "add-dark-mode" || a.Title != "Add dark mode!" || a.State != "draft" || !a.Waiting {
 		t.Errorf("item = %+v", a)

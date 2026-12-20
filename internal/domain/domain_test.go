@@ -14,6 +14,7 @@ import (
 var (
 	me     = Actor{Kind: KindHuman, ID: "rcy", Source: "test"}
 	engine = Actor{Kind: KindEngine, Source: "test"}
+	repoID = uuid.New()
 )
 
 // do handles cmd on agg and applies the events it returns, as the store
@@ -43,41 +44,32 @@ func must(t *testing.T, agg evoke.Aggregate, cmd evoke.Command) []evoke.Event {
 
 func newItem(t *testing.T) *Item {
 	t.Helper()
-	it := NewItem(ItemID("rcy.sh/test", 1), workflow.Default)
-	must(t, it, CreateItem{Repo: "rcy.sh/test", Number: 1, Slug: "dark-mode", Title: "Dark mode", Body: "Add it.", Actor: me})
+	it := NewItem(uuid.New(), workflow.Default)
+	must(t, it, CreateItem{ID: it.ID, RepoID: repoID, Number: 1, Slug: "dark-mode", Title: "Dark mode", Body: "Add it.", Actor: me})
 	return it
 }
 
-func TestIDsAreStable(t *testing.T) {
-	if RepoID("rcy.sh/test") != RepoID("rcy.sh/test") || RepoID("a/b") == RepoID("a/c") {
-		t.Error("RepoID is not a function of the name")
-	}
-	if ItemID("r", 1) != ItemID("r", 1) || ItemID("r", 1) == ItemID("r", 2) || ItemID("r", 1) == ItemID("s", 1) {
-		t.Error("ItemID is not a function of repo and number")
-	}
-}
-
 func TestRepo(t *testing.T) {
-	r := NewRepo(RepoID("rcy.sh/test"))
-	if _, err := do(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "test", Value: "go test ./..."}); !errors.Is(err, ErrNotFound) {
+	r := NewRepo(uuid.New())
+	if _, err := do(t, r, SetRepoField{ID: r.ID, Key: "test", Value: "go test ./..."}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("set on unregistered repo: %v, want ErrNotFound", err)
 	}
-	if _, err := do(t, r, RegisterRepo{Name: "rcy.sh/test", Forge: "tangled", URL: "git@tangled.org:rcy.sh/test"}); !errors.Is(err, ErrInvalid) {
+	if _, err := do(t, r, RegisterRepo{ID: r.ID, Name: "rcy.sh/test", Forge: "tangled", URL: "git@tangled.org:rcy.sh/test"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("register without base: %v, want ErrInvalid", err)
 	}
-	reg := RegisterRepo{Name: "rcy.sh/test", Forge: "tangled", URL: "git@tangled.org:rcy.sh/test", Base: "main"}
+	reg := RegisterRepo{ID: r.ID, Name: "rcy.sh/test", Forge: "tangled", URL: "git@tangled.org:rcy.sh/test", Base: "main"}
 	must(t, r, reg)
 	if _, err := do(t, r, reg); !errors.Is(err, ErrExists) {
 		t.Errorf("second register: %v, want ErrExists", err)
 	}
-	must(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "test", Value: "go test ./..."})
+	must(t, r, SetRepoField{ID: r.ID, Key: "test", Value: "go test ./..."})
 	if r.Test != "go test ./..." || r.Base != "main" {
 		t.Errorf("repo = %+v", r.RepoRegistered)
 	}
-	if _, err := do(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "url", Value: "x"}); !errors.Is(err, ErrInvalid) {
+	if _, err := do(t, r, SetRepoField{ID: r.ID, Key: "url", Value: "x"}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("set url: %v, want ErrInvalid", err)
 	}
-	if _, err := do(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "base", Value: ""}); !errors.Is(err, ErrInvalid) {
+	if _, err := do(t, r, SetRepoField{ID: r.ID, Key: "base", Value: ""}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("empty base: %v, want ErrInvalid", err)
 	}
 }
@@ -87,12 +79,15 @@ func TestCreateItem(t *testing.T) {
 	if it.State != "draft" {
 		t.Errorf("new item in %q, want draft", it.State)
 	}
-	if _, err := do(t, it, CreateItem{Repo: "rcy.sh/test", Number: 1, Slug: "x", Title: "X", Actor: me}); !errors.Is(err, ErrExists) {
+	if _, err := do(t, it, CreateItem{ID: it.ID, RepoID: repoID, Number: 1, Slug: "x", Title: "X", Actor: me}); !errors.Is(err, ErrExists) {
 		t.Errorf("create twice: %v, want ErrExists", err)
 	}
-	blank := NewItem(ItemID("r", 1), workflow.Default)
-	if _, err := do(t, blank, CreateItem{Repo: "r", Number: 1, Slug: "x", Title: "  ", Actor: me}); !errors.Is(err, ErrInvalid) {
+	blank := NewItem(uuid.New(), workflow.Default)
+	if _, err := do(t, blank, CreateItem{ID: blank.ID, RepoID: repoID, Number: 1, Slug: "x", Title: "  ", Actor: me}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("no title: %v, want ErrInvalid", err)
+	}
+	if _, err := do(t, blank, CreateItem{ID: blank.ID, Number: 1, Slug: "x", Title: "X", Actor: me}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("no repo: %v, want ErrInvalid", err)
 	}
 	if _, err := do(t, blank, Fire{ID: blank.ID, Event: "start", Actor: me}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("fire on missing item: %v, want ErrNotFound", err)
@@ -211,15 +206,16 @@ func TestStoreRoundTrip(t *testing.T) {
 	repos := evoke.NewAggregateHandler(store, func(id uuid.UUID) evoke.Aggregate { return NewRepo(id) })
 	items := evoke.NewAggregateHandler(store, func(id uuid.UUID) evoke.Aggregate { return NewItem(id, workflow.Default) })
 
-	if err := repos.Handle(RegisterRepo{Name: "r", Forge: "git", URL: "file:///r", Base: "main"}); err != nil {
+	rid := uuid.New()
+	if err := repos.Handle(RegisterRepo{ID: rid, Name: "r", Forge: "git", URL: "file:///r", Base: "main"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := repos.Handle(RegisterRepo{Name: "r", Forge: "git", URL: "file:///r", Base: "main"}); !errors.Is(err, ErrExists) {
-		t.Errorf("second register through the store: %v, want ErrExists", err)
+	if err := repos.Handle(RegisterRepo{ID: rid, Name: "r", Forge: "git", URL: "file:///r", Base: "main"}); !errors.Is(err, ErrExists) {
+		t.Errorf("second register of the same ID through the store: %v, want ErrExists", err)
 	}
-	id := ItemID("r", 1)
+	id := uuid.New()
 	for _, cmd := range []evoke.Command{
-		CreateItem{Repo: "r", Number: 1, Slug: "s", Title: "T", Body: "b", Actor: me},
+		CreateItem{ID: id, RepoID: rid, Number: 1, Slug: "s", Title: "T", Body: "b", Actor: me},
 		Fire{ID: id, Event: "start", Actor: me, Note: &Section{Kind: "note", Body: "go"}},
 		Fire{ID: id, Event: "start", Actor: engine, ExpectState: "plan"},
 	} {
@@ -241,7 +237,7 @@ func TestStoreRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(recs) != 4 || it.State != "planning" || it.Title != "T" {
+	if len(recs) != 4 || it.State != "planning" || it.Title != "T" || it.RepoID != rid {
 		t.Errorf("%d records, state %s, title %q", len(recs), it.State, it.Title)
 	}
 }

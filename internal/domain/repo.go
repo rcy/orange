@@ -26,20 +26,23 @@ type RepoFieldSet struct {
 // RepoFields are the repo settings SetRepoField may change.
 var RepoFields = []string{"base", "test"}
 
-// RegisterRepo registers a remote. Base is required: the CLI reads it from
-// the remote's HEAD.
+// RegisterRepo registers a remote as a new repo with ID (a new random ID).
+// Base is required: the service reads it from the remote's HEAD when it
+// isn't given.
 type RegisterRepo struct {
+	ID                           uuid.UUID
 	Name, Forge, URL, Base, Test string
 }
 
-func (c RegisterRepo) AggregateID() uuid.UUID { return RepoID(c.Name) }
+func (c RegisterRepo) AggregateID() uuid.UUID { return c.ID }
 
-// SetRepoField sets one of RepoFields on the repo named Repo.
+// SetRepoField sets one of RepoFields.
 type SetRepoField struct {
-	Repo, Key, Value string
+	ID         uuid.UUID
+	Key, Value string
 }
 
-func (c SetRepoField) AggregateID() uuid.UUID { return RepoID(c.Repo) }
+func (c SetRepoField) AggregateID() uuid.UUID { return c.ID }
 
 // Repo is a registered remote.
 type Repo struct {
@@ -63,7 +66,7 @@ func (r *Repo) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		return []evoke.Event{RepoRegistered{Name: c.Name, Forge: c.Forge, URL: c.URL, Base: c.Base, Test: c.Test}}, nil
 	case SetRepoField:
 		if !r.Registered {
-			return nil, fmt.Errorf("repo %s: %w", c.Repo, ErrNotFound)
+			return nil, fmt.Errorf("repo %s: %w", c.ID, ErrNotFound)
 		}
 		if !slices.Contains(RepoFields, c.Key) {
 			return nil, fmt.Errorf("repo field %q (want one of %v): %w", c.Key, RepoFields, ErrInvalid)

@@ -17,18 +17,20 @@ import (
 
 // Repo is a registered repo as the API shows it.
 type Repo struct {
-	Name  string `json:"name"`
-	Forge string `json:"forge"`
-	URL   string `json:"url"`
-	Base  string `json:"base"`
-	Test  string `json:"test"`
-	Dir   string `json:"dir"` // the service's clone
+	ID    uuid.UUID `json:"id"`
+	Name  string    `json:"name"`
+	Forge string    `json:"forge"`
+	URL   string    `json:"url"`
+	Base  string    `json:"base"`
+	Test  string    `json:"test"`
+	Dir   string    `json:"dir"` // the service's clone
 }
 
 // Item is an item as the API shows it.
 type Item struct {
 	ID       uuid.UUID `json:"id"`
-	Repo     string    `json:"repo"`
+	RepoID   uuid.UUID `json:"repo_id"`
+	Repo     string    `json:"repo"` // the repo's current name
 	Number   int       `json:"number"`
 	Slug     string    `json:"slug"`
 	Title    string    `json:"title"`
@@ -82,20 +84,27 @@ type index struct {
 	repos   map[uuid.UUID]*Repo
 	byName  map[string]uuid.UUID
 	items   map[uuid.UUID]*Item
-	byRef   map[string]uuid.UUID // "repo#n"
-	lastNum map[string]int
-	seq     int64 // the last event applied
+	byRef   map[itemKey]uuid.UUID
+	lastNum map[uuid.UUID]int // by repo ID
+	seq     int64             // the last event applied
 }
 
 func newIndex(wf workflow.Workflow, itemDir, repoDir string) *index {
 	return &index{
 		wf: wf, itemDir: itemDir, repoDir: repoDir,
 		repos: map[uuid.UUID]*Repo{}, byName: map[string]uuid.UUID{},
-		items: map[uuid.UUID]*Item{}, byRef: map[string]uuid.UUID{},
-		lastNum: map[string]int{},
+		items: map[uuid.UUID]*Item{}, byRef: map[itemKey]uuid.UUID{},
+		lastNum: map[uuid.UUID]int{},
 	}
 }
 
+// itemKey finds an item by its repo's ID and its number.
+type itemKey struct {
+	repo uuid.UUID
+	n    int
+}
+
+// ref is how messages name an item: rcy.sh/test#3.
 func ref(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
 
 // Publish applies one recorded event. During replay items aren't rendered;
@@ -127,7 +136,7 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 	at := time.Unix(rec.RecordedAt, 0)
 	switch e := rec.Event.(type) {
 	case domain.RepoRegistered:
-		x.repos[rec.AggregateID] = &Repo{Name: e.Name, Forge: e.Forge, URL: e.URL, Base: e.Base, Test: e.Test,
+		x.repos[rec.AggregateID] = &Repo{ID: rec.AggregateID, Name: e.Name, Forge: e.Forge, URL: e.URL, Base: e.Base, Test: e.Test,
 			Dir: filepath.Join(x.repoDir, filepath.FromSlash(e.Name))}
 		x.byName[e.Name] = rec.AggregateID
 		return nil, nil
@@ -144,15 +153,19 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 		}
 		return nil, nil
 	case domain.ItemCreated:
+		r, ok := x.repos[e.RepoID]
+		if !ok {
+			return nil, fmt.Errorf("item %s: unknown repo %s", rec.AggregateID, e.RepoID)
+		}
 		it := &Item{
-			ID: rec.AggregateID, Repo: e.Repo, Number: e.Number, Slug: e.Slug,
+			ID: rec.AggregateID, RepoID: e.RepoID, Repo: r.Name, Number: e.Number, Slug: e.Slug,
 			Title: e.Title, Body: e.Body, State: e.State,
 			Sections: []Section{}, History: []Change{}, Created: at, Updated: at,
 		}
 		x.items[it.ID] = it
-		x.byRef[ref(e.Repo, e.Number)] = it.ID
-		if e.Number > x.lastNum[e.Repo] {
-			x.lastNum[e.Repo] = e.Number
+		x.byRef[itemKey{e.RepoID, e.Number}] = it.ID
+		if e.Number > x.lastNum[e.RepoID] {
+			x.lastNum[e.RepoID] = e.Number
 		}
 		return it, nil
 	}
@@ -186,6 +199,9 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 // view returns a copy of it, safe to hand out, with its derived fields set.
 func (x *index) view(it *Item) Item {
 	v := *it
+	if r, ok := x.repos[it.RepoID]; ok {
+		v.Repo = r.Name // current, should the repo be renamed
+	}
 	v.Sections = append([]Section{}, it.Sections...)
 	v.History = append([]Change{}, it.History...)
 	st, _ := x.wf.State(it.State)
@@ -219,7 +235,7 @@ func (x *index) repoList() []Repo {
 	return out
 }
 
-func (x *index) nextNumber(repo string) int {
+func (x *index) nextNumber(repo uuid.UUID) int {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	return x.lastNum[repo] + 1
@@ -228,7 +244,7 @@ func (x *index) nextNumber(repo string) int {
 func (x *index) item(repo string, n int) (Item, error) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	id, ok := x.byRef[ref(repo, n)]
+	id, ok := x.byRef[itemKey{x.byName[repo], n}]
 	if !ok {
 		return Item{}, fmt.Errorf("item %s: %w", ref(repo, n), domain.ErrNotFound)
 	}
@@ -240,7 +256,7 @@ func (x *index) itemList(f Filter) []Item {
 	defer x.mu.RUnlock()
 	out := []Item{}
 	for _, it := range x.items {
-		if f.Repo != "" && it.Repo != f.Repo || f.State != "" && it.State != f.State {
+		if f.Repo != "" && it.RepoID != x.byName[f.Repo] || f.State != "" && it.State != f.State {
 			continue
 		}
 		v := x.view(it)
