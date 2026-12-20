@@ -1,7 +1,7 @@
 export ANTHROPIC_API_KEY=
 
 all:
-	go run . run
+	go run . legacy run
 
 install:
 	go install .

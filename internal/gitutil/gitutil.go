@@ -201,3 +201,29 @@ func resolve(path string) string {
 	}
 	return path
 }
+
+// RemoteHead returns the branch a remote's HEAD points at (its default
+// branch), asking the remote with `git ls-remote --symref`. It fails if the
+// remote can't be read, so it also checks that url is reachable. An empty
+// remote has no HEAD branch.
+func RemoteHead(url string) (string, error) {
+	cmd := exec.Command("git", "ls-remote", "--symref", url, "HEAD")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return "", fmt.Errorf("reading %s: %w: %s", url, err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return "", fmt.Errorf("reading %s: %w", url, err)
+	}
+	for _, l := range strings.Split(string(out), "\n") {
+		// ref: refs/heads/main	HEAD
+		if target, ok := strings.CutPrefix(l, "ref: refs/heads/"); ok {
+			if branch, _, ok := strings.Cut(target, "\t"); ok {
+				return branch, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s has no default branch (is it empty?)", url)
+}

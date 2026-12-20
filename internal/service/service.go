@@ -98,6 +98,19 @@ func Open(home string) (*Service, error) {
 	return s, nil
 }
 
+// clean drops the wrapper evoke's AggregateHandler puts around an
+// aggregate's error ("*domain.Item.HandleCommand(domain.Fire): error: ..."),
+// so callers see the domain's own message. errors.Is still matches.
+func clean(err error) error {
+	if err == nil || !strings.Contains(err.Error(), ".HandleCommand(") {
+		return err
+	}
+	if inner := errors.Unwrap(err); inner != nil {
+		return inner
+	}
+	return err
+}
+
 // lockHome takes the home's flock, failing at once if it's held.
 func lockHome(home string) (*os.File, error) {
 	f, err := os.OpenFile(filepath.Join(home, "orange.lock"), os.O_CREATE|os.O_RDWR, 0o644)
@@ -136,7 +149,7 @@ func (s *Service) RegisterRepo(r remote.Remote, base, test string) (Repo, error)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.repos.Handle(domain.RegisterRepo{Name: r.Name, Forge: r.Forge, URL: r.URL, Base: base, Test: test}); err != nil {
-		return Repo{}, err
+		return Repo{}, clean(err)
 	}
 	return s.idx.repo(r.Name)
 }
@@ -146,7 +159,7 @@ func (s *Service) SetRepoField(repo, key, value string) (Repo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.repos.Handle(domain.SetRepoField{Repo: repo, Key: key, Value: value}); err != nil {
-		return Repo{}, err
+		return Repo{}, clean(err)
 	}
 	return s.idx.repo(repo)
 }
@@ -169,7 +182,7 @@ func (s *Service) CreateItem(repo, title, body string, by domain.Actor) (Item, e
 	n := s.idx.nextNumber(repo)
 	cmd := domain.CreateItem{Repo: repo, Number: n, Slug: item.FallbackSlug(title), Title: title, Body: strings.TrimSpace(body), Actor: by}
 	if err := s.items.Handle(cmd); err != nil {
-		return Item{}, err
+		return Item{}, clean(err)
 	}
 	return s.idx.item(repo, n)
 }
@@ -209,7 +222,7 @@ func (s *Service) itemCommand(repo string, n int, cmd func(uuid.UUID) evoke.Comm
 		return Item{}, err
 	}
 	if err := s.items.Handle(cmd(it.ID)); err != nil {
-		return Item{}, err
+		return Item{}, clean(err)
 	}
 	return s.idx.item(repo, n)
 }

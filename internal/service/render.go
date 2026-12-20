@@ -94,9 +94,13 @@ func firstState(it Item) string {
 	return it.State
 }
 
-// who describes an actor: "rcy via cli", "engine".
+// who describes an actor: "rcy via cli" for a person, "engine" or
+// "engine: rcy via cli" for the engine (the latter when driven by hand).
 func who(a domain.Actor) string {
 	s := a.ID
+	if a.Kind != domain.KindHuman {
+		s = strings.TrimSuffix(a.Kind+": "+a.ID, ": ")
+	}
 	if s == "" {
 		s = a.Kind
 	}

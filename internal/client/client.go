@@ -1,0 +1,128 @@
+// Package client talks to a running orange service over its API socket.
+// It is how every CLI command reaches the service; none of them open the
+// store themselves.
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"strconv"
+	"syscall"
+
+	"orange/internal/api"
+	"orange/internal/domain"
+	"orange/internal/service"
+)
+
+// ErrNotRunning means no service is listening on the socket.
+var ErrNotRunning = errors.New("orange service isn't running; start it with `orange serve`")
+
+// Error is an error the service returned.
+type Error struct {
+	Status int
+	Msg    string
+}
+
+func (e *Error) Error() string { return e.Msg }
+
+// Client is a connection to the service whose home is Home.
+type Client struct {
+	Home string
+	http *http.Client
+}
+
+// New returns a client for the service with home dir home.
+func New(home string) *Client {
+	sock := filepath.Join(home, api.SocketName)
+	return &Client{Home: home, http: &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		},
+	}}}
+}
+
+func (c *Client) do(method, path string, in, out any) error {
+	var body bytes.Buffer
+	if in != nil {
+		if err := json.NewEncoder(&body).Encode(in); err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequest(method, "http://orange"+path, &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			return fmt.Errorf("%w (no service at %s)", ErrNotRunning, filepath.Join(c.Home, api.SocketName))
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		var e api.Error
+		if json.NewDecoder(resp.Body).Decode(&e) != nil || e.Error == "" {
+			e.Error = resp.Status
+		}
+		return &Error{Status: resp.StatusCode, Msg: e.Error}
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// Repos returns the registered repos.
+func (c *Client) Repos() ([]service.Repo, error) {
+	var out []service.Repo
+	return out, c.do("GET", "/repos", nil, &out)
+}
+
+// RegisterRepo registers a remote (owner/name or a git URL).
+func (c *Client) RegisterRepo(req api.RegisterRepoRequest) (service.Repo, error) {
+	var out service.Repo
+	return out, c.do("POST", "/repos", req, &out)
+}
+
+// Items returns the items matching f.
+func (c *Client) Items(f service.Filter) ([]service.Item, error) {
+	q := url.Values{}
+	if f.Repo != "" {
+		q.Set("repo", f.Repo)
+	}
+	if f.State != "" {
+		q.Set("state", f.State)
+	}
+	if f.Waiting {
+		q.Set("waiting", "1")
+	}
+	var out []service.Item
+	return out, c.do("GET", "/items?"+q.Encode(), nil, &out)
+}
+
+// Item returns item n of repo.
+func (c *Client) Item(repo string, n int) (service.Item, error) {
+	var out service.Item
+	return out, c.do("GET", "/items/"+repo+"/"+strconv.Itoa(n), nil, &out)
+}
+
+// CreateItem creates a draft.
+func (c *Client) CreateItem(repo, title, body string, by domain.Actor) (service.Item, error) {
+	var out service.Item
+	return out, c.do("POST", "/items", api.CreateItemRequest{Repo: repo, Title: title, Body: body, Actor: &by}, &out)
+}
+
+// Fire moves an item.
+func (c *Client) Fire(req api.FireRequest) (service.Item, error) {
+	var out service.Item
+	return out, c.do("POST", "/events", req, &out)
+}

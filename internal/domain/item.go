@@ -162,7 +162,11 @@ func (it *Item) fire(c Fire) ([]evoke.Event, error) {
 	}
 	to, ok := it.WF.Next(from, c.Event)
 	if !ok {
-		return nil, fmt.Errorf("%q in %s (use %s): %w", c.Event, from, it.WF.Hint(from), ErrBadEvent)
+		valid := "no events leave it"
+		if evs := it.WF.Events(from); len(evs) > 0 {
+			valid = "valid: " + strings.Join(evs, ", ")
+		}
+		return nil, fmt.Errorf("%q in %s (%s): %w", c.Event, from, valid, ErrBadEvent)
 	}
 	st, _ := it.WF.State(from)
 	if owner := ownerKind(st.Owner); owner != c.Actor.Kind {

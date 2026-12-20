@@ -110,3 +110,27 @@ func TestWriteBranchDiff(t *testing.T) {
 		t.Errorf("bad base: want no file written, stat err = %v", err)
 	}
 }
+
+func TestRemoteHead(t *testing.T) {
+	dir := t.TempDir()
+	src, bare := filepath.Join(dir, "src"), filepath.Join(dir, "remote.git")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "trunk", src},
+		{"-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"},
+		{"clone", "-q", "--bare", src, bare},
+		{"init", "-q", "--bare", filepath.Join(dir, "empty.git")},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if got, err := RemoteHead("file://" + bare); err != nil || got != "trunk" {
+		t.Errorf("RemoteHead = %q, %v; want trunk", got, err)
+	}
+	if _, err := RemoteHead("file://" + filepath.Join(dir, "empty.git")); err == nil {
+		t.Error("empty remote: want an error")
+	}
+	if _, err := RemoteHead("file://" + filepath.Join(dir, "missing.git")); err == nil {
+		t.Error("missing remote: want an error")
+	}
+}

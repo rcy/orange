@@ -1,0 +1,327 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"orange/internal/api"
+	"orange/internal/client"
+	"orange/internal/domain"
+	"orange/internal/service"
+)
+
+// home is the service's home: $ORANGE_HOME, else ~/.local/state/orange.
+func home() string {
+	if h := os.Getenv("ORANGE_HOME"); h != "" {
+		return h
+	}
+	dir, err := os.UserHomeDir()
+	if err != nil {
+		fatalf("%v (set ORANGE_HOME)", err)
+	}
+	return filepath.Join(dir, ".local", "state", "orange")
+}
+
+// me is the person running the CLI.
+func me() domain.Actor {
+	return domain.Actor{Kind: domain.KindHuman, ID: os.Getenv("USER"), Source: "cli"}
+}
+
+// parse parses args with fs, allowing flags after positional arguments
+// (`orange event 3 revise -m "..."`), and returns the positional ones.
+func parse(fs *flag.FlagSet, args []string) []string {
+	var pos []string
+	for {
+		fs.Parse(args)
+		if fs.NArg() == 0 {
+			return pos
+		}
+		pos = append(pos, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+func check(err error) {
+	if err != nil {
+		fatalf("%v", err)
+	}
+}
+
+func runServe(args []string) {
+	fs := flag.NewFlagSet("orange serve", flag.ExitOnError)
+	parse(fs, args)
+	h := home()
+	svc, err := service.Open(h)
+	check(err)
+	defer svc.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log.Printf("orange service: home %s, socket %s", h, filepath.Join(h, api.SocketName))
+	if err := api.Serve(ctx, svc); err != nil {
+		svc.Close()
+		fatalf("%v", err)
+	}
+	log.Print("orange service stopped")
+}
+
+func runInit(args []string) {
+	fs := flag.NewFlagSet("orange init", flag.ExitOnError)
+	base := fs.String("base", "", "the branch work is based on (default: the remote's HEAD)")
+	test := fs.String("test", "", "the command that runs the repo's tests")
+	pos := parse(fs, args)
+	if len(pos) != 1 {
+		fatalf("usage: orange init <owner/name | git-url> [-base branch] [-test command]")
+	}
+	r, err := client.New(home()).RegisterRepo(api.RegisterRepoRequest{Remote: pos[0], Base: *base, Test: *test})
+	check(err)
+	fmt.Printf("registered %s (%s, base %s)\n", r.Name, r.URL, r.Base)
+	if r.Test == "" {
+		fmt.Println("no test command yet; items will need one before they're built")
+	}
+}
+
+func runRepos(args []string) {
+	fs := flag.NewFlagSet("orange repos", flag.ExitOnError)
+	parse(fs, args)
+	repos, err := client.New(home()).Repos()
+	check(err)
+	if len(repos) == 0 {
+		fmt.Println("no repos; register one with 'orange init owner/name'")
+	}
+	for _, r := range repos {
+		fmt.Printf("%s  %s  base %s", r.Name, r.URL, r.Base)
+		if r.Test != "" {
+			fmt.Printf("  test %q", r.Test)
+		}
+		fmt.Println()
+	}
+}
+
+func runNew(args []string) {
+	fs := flag.NewFlagSet("orange new", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
+	title := fs.String("t", "", "the title; without it, $EDITOR opens")
+	body := fs.String("m", "", "the description, with -t")
+	parse(fs, args)
+	c := client.New(home())
+	repo := resolveRepo(c, *repoFlag)
+	if *title == "" {
+		text, err := editText(newTemplate(repo))
+		check(err)
+		*title, *body = splitTitle(text)
+		if *title == "" {
+			fatalf("empty description; nothing created")
+		}
+	}
+	it, err := c.CreateItem(repo, *title, *body, me())
+	check(err)
+	fmt.Printf("created %s#%d %q (%s)\n%s\n", it.Repo, it.Number, it.Title, it.State, it.Path)
+}
+
+func runStatus(args []string) {
+	fs := flag.NewFlagSet("orange status", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "show only this repo")
+	parse(fs, args)
+	c := client.New(home())
+	repos, err := c.Repos()
+	check(err)
+	if len(repos) == 0 {
+		fmt.Println("no repos; register one with 'orange init owner/name'")
+		return
+	}
+	items, err := c.Items(service.Filter{Repo: *repoFlag})
+	check(err)
+	byRepo := map[string][]service.Item{}
+	for _, it := range items {
+		byRepo[it.Repo] = append(byRepo[it.Repo], it)
+	}
+	var waiting []string
+	for _, r := range repos {
+		if *repoFlag != "" && r.Name != *repoFlag {
+			continue
+		}
+		its := byRepo[r.Name]
+		fmt.Printf("%s (%d)\n", r.Name, len(its))
+		for _, it := range its {
+			fmt.Printf("  #%-4d %-14s %s\n", it.Number, it.State, it.Title)
+			if it.Waiting {
+				waiting = append(waiting, fmt.Sprintf("%s:1: %s#%d %s: %s",
+					it.Path, it.Repo, it.Number, it.State, strings.Join(it.Events, ", ")))
+			}
+		}
+	}
+	fmt.Println()
+	if len(waiting) == 0 {
+		fmt.Println("nothing waiting for you")
+		return
+	}
+	fmt.Printf("%d waiting for you:\n%s\n", len(waiting), strings.Join(waiting, "\n"))
+}
+
+func runShow(args []string) {
+	fs := flag.NewFlagSet("orange show", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
+	pos := parse(fs, args)
+	if len(pos) != 1 {
+		fatalf("usage: orange show N")
+	}
+	c := client.New(home())
+	repo, n := itemRef(c, *repoFlag, pos[0])
+	it, err := c.Item(repo, n)
+	check(err)
+	fmt.Print(service.Markdown(it))
+}
+
+func runEvent(args []string) {
+	fs := flag.NewFlagSet("orange event", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
+	note := fs.String("m", "", "a note recorded with the move (feedback with revise, answers with retry)")
+	expect := fs.String("expect", "", "fail unless the item is in this state")
+	as := fs.String("as", domain.KindHuman, "fire as human or engine (engine: to drive tick states by hand)")
+	pos := parse(fs, args)
+	if len(pos) != 2 {
+		fatalf("usage: orange event N <event> [-m note] [-expect state] [-as engine]")
+	}
+	c := client.New(home())
+	repo, n := itemRef(c, *repoFlag, pos[0])
+	by := me()
+	if *as != domain.KindHuman {
+		by = domain.Actor{Kind: *as, ID: os.Getenv("USER"), Source: "cli"}
+	}
+	req := api.FireRequest{Repo: repo, Number: n, Event: pos[1], ExpectState: *expect, Actor: &by}
+	if *note != "" {
+		req.Note = &domain.Section{Kind: noteKind(pos[1]), Body: *note}
+	}
+	before, err := c.Item(repo, n)
+	check(err)
+	it, err := c.Fire(req)
+	check(err)
+	fmt.Printf("%s#%d: %s --%s--> %s\n", it.Repo, it.Number, before.State, pos[1], it.State)
+}
+
+// noteKind is the kind of section a note becomes with event.
+func noteKind(event string) string {
+	switch event {
+	case "revise":
+		return "feedback"
+	case "retry":
+		return "answers"
+	}
+	return "note"
+}
+
+// itemRef reads an item argument: N in the resolved repo, or repo#N.
+func itemRef(c *client.Client, repoFlag, arg string) (string, int) {
+	if strings.Contains(arg, "#") {
+		repo, n, err := api.ParseRef(arg)
+		check(err)
+		return repo, n
+	}
+	n, err := strconv.Atoi(arg)
+	if err != nil || n < 1 {
+		fatalf("%q is not an item number", arg)
+	}
+	return resolveRepo(c, repoFlag), n
+}
+
+// resolveRepo picks the repo a command is about: flag if set, else the
+// registered repo whose remote is the current checkout's origin, else the
+// only registered repo.
+func resolveRepo(c *client.Client, flag string) string {
+	if flag != "" {
+		return flag
+	}
+	repos, err := c.Repos()
+	check(err)
+	if origin, err := exec.Command("git", "remote", "get-url", "origin").Output(); err == nil {
+		for _, r := range repos {
+			if sameRemote(string(origin), r.URL) {
+				return r.Name
+			}
+		}
+	}
+	switch len(repos) {
+	case 0:
+		fatalf("no repos; register one with 'orange init owner/name'")
+	case 1:
+		return repos[0].Name
+	}
+	var names []string
+	for _, r := range repos {
+		names = append(names, r.Name)
+	}
+	fatalf("which repo? use -repo (registered: %s)", strings.Join(names, ", "))
+	return ""
+}
+
+// sameRemote reports whether two git remotes name the same repo, allowing
+// for a .git suffix, a trailing slash, and Tangled's https and ssh forms.
+func sameRemote(a, b string) bool { return normRemote(a) == normRemote(b) }
+
+func normRemote(u string) string {
+	u = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(u), "/"), ".git")
+	for _, p := range []string{"https://tangled.org/", "https://tangled.sh/", "ssh://git@tangled.org/", "git@tangled.org:"} {
+		if rest, ok := strings.CutPrefix(u, p); ok {
+			return "tangled:" + strings.TrimPrefix(rest, "@")
+		}
+	}
+	return u
+}
+
+// scissors ends what `orange new` reads from the editor, like git's.
+const scissors = "# ------------------------ >8 ------------------------"
+
+func newTemplate(repo string) string {
+	return "\n\n" + scissors + `
+# New item in ` + repo + `. Write its title on the first line, then a
+# blank line, then the description (markdown). Everything from the
+# scissors line down is ignored; an empty title creates nothing.
+`
+}
+
+// splitTitle reads an edited item: the text above the scissors line, whose
+// first non-blank line (without leading #s) is the title and the rest the
+// body.
+func splitTitle(text string) (title, body string) {
+	text, _, _ = strings.Cut(text, scissors)
+	text = strings.TrimSpace(text)
+	first, rest, _ := strings.Cut(text, "\n")
+	return strings.TrimSpace(strings.TrimLeft(first, "# ")), strings.TrimSpace(rest)
+}
+
+// editText opens $EDITOR (default vi) on a temp file holding initial and
+// returns what was saved.
+func editText(initial string) (string, error) {
+	f, err := os.CreateTemp("", "orange-*.md")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(initial); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	editor := os.Getenv("EDITOR")
+	if editor == "" {
+		editor = "vi"
+	}
+	cmd := exec.Command("sh", "-c", editor+` "$1"`, "sh", f.Name())
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("editor %q: %w", editor, err)
+	}
+	data, err := os.ReadFile(f.Name())
+	return string(data), err
+}

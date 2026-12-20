@@ -98,6 +98,11 @@ func TestItems(t *testing.T) {
 	}
 	if _, err := s.Fire("rcy.sh/test", 1, "start", me, "", nil); !errors.Is(err, domain.ErrNotAllowed) {
 		t.Errorf("human claims: %v, want ErrNotAllowed", err)
+	} else if strings.Contains(err.Error(), "HandleCommand") {
+		t.Errorf("error still wrapped by evoke: %v", err)
+	}
+	if _, err := s.Fire("rcy.sh/test", 1, "approve", me, "", nil); err == nil || !strings.Contains(err.Error(), "(valid: start)") {
+		t.Errorf("bad event error = %v, want the valid events listed", err)
 	}
 	if _, err := s.Fire("rcy.sh/test", 9, "start", me, "", nil); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("missing item: %v, want ErrNotFound", err)
@@ -182,7 +187,7 @@ func TestRender(t *testing.T) {
 		t.Fatal(err) // re-rendering over a read-only file works
 	}
 	data, _ = os.ReadFile(it.Path)
-	if !strings.Contains(string(data), "state: planning") {
+	if !strings.Contains(string(data), "plan --start--> planning (engine via test)") {
 		t.Errorf("not re-rendered:\n%s", data)
 	}
 }
