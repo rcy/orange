@@ -87,9 +87,10 @@ func (c *Client) Repos() ([]service.Repo, error) {
 	return out, c.do("GET", "/repos", nil, &out)
 }
 
-// RegisterRepo registers a remote (owner/name or a git URL).
-func (c *Client) RegisterRepo(req api.RegisterRepoRequest) (service.Repo, error) {
-	var out service.Repo
+// RegisterRepo has the service clone and register a remote (owner/name or
+// a git URL). It returns once the clone is done.
+func (c *Client) RegisterRepo(req api.RegisterRepoRequest) (api.RegisterRepoResponse, error) {
+	var out api.RegisterRepoResponse
 	return out, c.do("POST", "/repos", req, &out)
 }
 

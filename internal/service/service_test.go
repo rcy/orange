@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,8 +16,37 @@ import (
 var (
 	me     = domain.Actor{Kind: domain.KindHuman, ID: "rcy", Source: "test"}
 	engine = domain.Actor{Kind: domain.KindEngine, Source: "test"}
-	tr     = remote.Remote{Name: "rcy.sh/test", Forge: remote.Tangled, URL: "git@tangled.org:rcy.sh/test"}
 )
+
+// bareRemote makes a bare repo with one commit on branch and returns its
+// file:// URL.
+func bareRemote(t *testing.T, branch string) string {
+	t.Helper()
+	dir := t.TempDir()
+	src, bare := filepath.Join(dir, "src"), filepath.Join(dir, "remote.git")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", branch, src},
+		{"-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first commit"},
+		{"clone", "-q", "--bare", src, bare},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return "file://" + bare
+}
+
+// tangled is a repo named like a Tangled one, served from a local remote.
+func tangled(t *testing.T) remote.Remote {
+	return remote.Remote{Name: "rcy.sh/test", Forge: remote.Tangled, URL: bareRemote(t, "main")}
+}
+
+func addRepo(t *testing.T, s *Service, r remote.Remote) {
+	t.Helper()
+	if _, _, err := s.AddRepo(r, "", ""); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func open(t *testing.T, home string) *Service {
 	t.Helper()
@@ -39,14 +70,24 @@ func TestLock(t *testing.T) {
 func TestRepos(t *testing.T) {
 	s := open(t, t.TempDir())
 	defer s.Close()
-	if _, err := s.RegisterRepo(tr, "main", "go test ./..."); err != nil {
+	tr := tangled(t)
+	repo, clone, err := s.AddRepo(tr, "", "go test ./...")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RegisterRepo(tr, "main", ""); !errors.Is(err, domain.ErrExists) {
-		t.Errorf("register twice: %v, want ErrExists", err)
+	if clone.Dir != s.RepoDir("rcy.sh/test") || repo.Dir != clone.Dir || clone.Base != "main" || clone.Subject != "first commit" || clone.Commit == "" {
+		t.Errorf("clone = %+v, repo = %+v", clone, repo)
 	}
-	if _, err := s.RegisterRepo(remote.Remote{Name: "app", Forge: remote.Git, URL: "file:///app"}, "trunk", ""); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Join(clone.Dir, ".git")); err != nil {
+		t.Errorf("no clone at %s: %v", clone.Dir, err)
+	}
+	if _, _, err := s.AddRepo(tr, "", ""); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("add twice: %v, want ErrExists", err)
+	}
+
+	app := remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "trunk")}
+	if r, _, err := s.AddRepo(app, "", ""); err != nil || r.Base != "trunk" {
+		t.Errorf("base from the remote = %q, %v; want trunk", r.Base, err)
 	}
 	r, err := s.SetRepoField("app", "test", "make test")
 	if err != nil || r.Test != "make test" || r.Base != "trunk" {
@@ -64,14 +105,41 @@ func TestRepos(t *testing.T) {
 	}
 }
 
+// TestAddRepoFails: a failed clone registers nothing and leaves nothing
+// behind, and a clone directory left over without a registration blocks
+// adding the repo rather than being reused or removed.
+func TestAddRepoFails(t *testing.T) {
+	s := open(t, t.TempDir())
+	defer s.Close()
+	url := bareRemote(t, "main")
+	bad := remote.Remote{Name: "app", Forge: remote.Git, URL: url}
+	if _, _, err := s.AddRepo(bad, "no-such-branch", ""); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("clone of a missing branch: %v, want ErrInvalid", err)
+	}
+	if _, err := s.Repo("app"); err == nil {
+		t.Error("registered despite the failed clone")
+	}
+	if left, _ := os.ReadDir(filepath.Join(s.Home(), "repos")); len(left) != 0 {
+		t.Errorf("left behind in repos/: %v", left)
+	}
+	if _, _, err := s.AddRepo(remote.Remote{Name: "gone", Forge: remote.Git, URL: url + "-missing"}, "", ""); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("unreachable remote: %v, want ErrInvalid", err)
+	}
+
+	os.MkdirAll(s.RepoDir("app"), 0o755)
+	if _, _, err := s.AddRepo(bad, "", ""); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("stale clone dir: %v, want ErrExists", err)
+	}
+}
+
 func TestItems(t *testing.T) {
 	s := open(t, t.TempDir())
 	defer s.Close()
 	if _, err := s.CreateItem("rcy.sh/test", "x", "", me); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("item in unknown repo: %v, want ErrNotFound", err)
 	}
-	s.RegisterRepo(tr, "main", "")
-	s.RegisterRepo(remote.Remote{Name: "app", Forge: remote.Git, URL: "file:///app"}, "main", "")
+	addRepo(t, s, tangled(t))
+	addRepo(t, s, remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "main")})
 
 	a, err := s.CreateItem("rcy.sh/test", "  Add dark mode!  ", "Use CSS vars.", me)
 	if err != nil {
@@ -127,7 +195,7 @@ func TestItems(t *testing.T) {
 func TestReplay(t *testing.T) {
 	home := t.TempDir()
 	s := open(t, home)
-	s.RegisterRepo(tr, "main", "")
+	addRepo(t, s, tangled(t))
 	s.CreateItem("rcy.sh/test", "One", "body", me)
 	s.Fire("rcy.sh/test", 1, "start", me, "", nil)
 	s.Fire("rcy.sh/test", 1, "start", engine, "plan", nil)
@@ -156,7 +224,7 @@ func TestReplay(t *testing.T) {
 func TestRender(t *testing.T) {
 	s := open(t, t.TempDir())
 	defer s.Close()
-	s.RegisterRepo(tr, "main", "")
+	addRepo(t, s, tangled(t))
 	s.CreateItem("rcy.sh/test", "Dark mode", "Add a toggle.", me)
 	it, err := s.Fire("rcy.sh/test", 1, "start", me, "", &domain.Section{Kind: "feedback", Body: "Keep it small."})
 	if err != nil {

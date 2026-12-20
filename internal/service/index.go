@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"log"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ type Repo struct {
 	URL   string `json:"url"`
 	Base  string `json:"base"`
 	Test  string `json:"test"`
+	Dir   string `json:"dir"` // the service's clone
 }
 
 // Item is an item as the API shows it.
@@ -75,6 +77,7 @@ type index struct {
 	mu      sync.RWMutex
 	wf      workflow.Workflow
 	itemDir string // where items are rendered
+	repoDir string // where repos are cloned
 
 	repos   map[uuid.UUID]*Repo
 	byName  map[string]uuid.UUID
@@ -84,9 +87,9 @@ type index struct {
 	seq     int64 // the last event applied
 }
 
-func newIndex(wf workflow.Workflow, itemDir string) *index {
+func newIndex(wf workflow.Workflow, itemDir, repoDir string) *index {
 	return &index{
-		wf: wf, itemDir: itemDir,
+		wf: wf, itemDir: itemDir, repoDir: repoDir,
 		repos: map[uuid.UUID]*Repo{}, byName: map[string]uuid.UUID{},
 		items: map[uuid.UUID]*Item{}, byRef: map[string]uuid.UUID{},
 		lastNum: map[string]int{},
@@ -124,7 +127,8 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 	at := time.Unix(rec.RecordedAt, 0)
 	switch e := rec.Event.(type) {
 	case domain.RepoRegistered:
-		x.repos[rec.AggregateID] = &Repo{Name: e.Name, Forge: e.Forge, URL: e.URL, Base: e.Base, Test: e.Test}
+		x.repos[rec.AggregateID] = &Repo{Name: e.Name, Forge: e.Forge, URL: e.URL, Base: e.Base, Test: e.Test,
+			Dir: filepath.Join(x.repoDir, filepath.FromSlash(e.Name))}
 		x.byName[e.Name] = rec.AggregateID
 		return nil, nil
 	case domain.RepoFieldSet:

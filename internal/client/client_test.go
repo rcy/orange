@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -54,6 +55,24 @@ func serve(t *testing.T, dir string) {
 	t.Fatal("socket never appeared")
 }
 
+// bareRemote makes a bare repo with one commit on main and returns its
+// file:// URL; the repo it registers is named "remote".
+func bareRemote(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	src, bare := filepath.Join(dir, "src"), filepath.Join(dir, "remote.git")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main", src},
+		{"-C", src, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"},
+		{"clone", "-q", "--bare", src, bare},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	return "file://" + bare
+}
+
 func status(err error) int {
 	var e *Error
 	if errors.As(err, &e) {
@@ -73,14 +92,15 @@ func TestAPI(t *testing.T) {
 	serve(t, dir)
 	c := New(dir)
 
-	repo, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: "rcy.sh/test", Base: "main", Test: "go test ./..."})
+	url := bareRemote(t)
+	res, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: url, Test: "go test ./..."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repo.Name != "rcy.sh/test" || repo.URL != "git@tangled.org:rcy.sh/test" {
-		t.Errorf("repo = %+v", repo)
+	if res.Repo.Name != "remote" || res.Repo.URL != url || res.Clone.Base != "main" || res.Clone.Dir != res.Repo.Dir {
+		t.Errorf("registered %+v", res)
 	}
-	if _, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: "rcy.sh/test", Base: "main"}); status(err) != http.StatusConflict {
+	if _, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: url}); status(err) != http.StatusConflict {
 		t.Errorf("register twice: %v, want 409", err)
 	}
 	if _, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: "nope"}); status(err) != http.StatusBadRequest {
@@ -91,7 +111,7 @@ func TestAPI(t *testing.T) {
 		t.Errorf("unreachable remote: %v, want 400", err)
 	}
 
-	it, err := c.CreateItem("rcy.sh/test", "Dark mode", "Add a toggle.", me)
+	it, err := c.CreateItem("remote", "Dark mode", "Add a toggle.", me)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +122,7 @@ func TestAPI(t *testing.T) {
 		t.Errorf("item in unknown repo: %v, want 404", err)
 	}
 
-	it, err = c.Fire(api.FireRequest{Repo: "rcy.sh/test", Number: 1, Event: "start", Actor: &me,
+	it, err = c.Fire(api.FireRequest{Repo: "remote", Number: 1, Event: "start", Actor: &me,
 		Note: &domain.Section{Kind: "note", Body: "go"}})
 	if err != nil || it.State != "plan" || len(it.Sections) != 1 {
 		t.Fatalf("start: %+v, %v", it, err)
@@ -111,22 +131,22 @@ func TestAPI(t *testing.T) {
 		req  api.FireRequest
 		want int
 	}{
-		{api.FireRequest{Repo: "rcy.sh/test", Number: 1, Event: "approve", Actor: &me}, http.StatusUnprocessableEntity},
-		{api.FireRequest{Repo: "rcy.sh/test", Number: 1, Event: "start", Actor: &me}, http.StatusForbidden},
-		{api.FireRequest{Repo: "rcy.sh/test", Number: 1, Event: "start", ExpectState: "draft",
+		{api.FireRequest{Repo: "remote", Number: 1, Event: "approve", Actor: &me}, http.StatusUnprocessableEntity},
+		{api.FireRequest{Repo: "remote", Number: 1, Event: "start", Actor: &me}, http.StatusForbidden},
+		{api.FireRequest{Repo: "remote", Number: 1, Event: "start", ExpectState: "draft",
 			Actor: &domain.Actor{Kind: domain.KindEngine}}, http.StatusConflict},
-		{api.FireRequest{Repo: "rcy.sh/test", Number: 7, Event: "start", Actor: &me}, http.StatusNotFound},
+		{api.FireRequest{Repo: "remote", Number: 7, Event: "start", Actor: &me}, http.StatusNotFound},
 	} {
 		if _, err := c.Fire(tc.req); status(err) != tc.want {
 			t.Errorf("%+v: %v, want %d", tc.req, err, tc.want)
 		}
 	}
 
-	got, err := c.Item("rcy.sh/test", 1)
+	got, err := c.Item("remote", 1)
 	if err != nil || got.State != "plan" || got.Path == "" {
 		t.Errorf("Item = %+v, %v", got, err)
 	}
-	if items, err := c.Items(service.Filter{Repo: "rcy.sh/test", State: "plan"}); err != nil || len(items) != 1 {
+	if items, err := c.Items(service.Filter{Repo: "remote", State: "plan"}); err != nil || len(items) != 1 {
 		t.Errorf("Items = %d, %v", len(items), err)
 	}
 	if items, err := c.Items(service.Filter{Waiting: true}); err != nil || len(items) != 0 {

@@ -245,3 +245,13 @@ func TestStoreRoundTrip(t *testing.T) {
 		t.Errorf("%d records, state %s, title %q", len(recs), it.State, it.Title)
 	}
 }
+
+func TestMark(t *testing.T) {
+	err := Mark(errors.New("clone failed"), ErrInvalid)
+	if err.Error() != "clone failed" || !errors.Is(err, ErrInvalid) || errors.Is(err, ErrNotFound) {
+		t.Errorf("Mark = %q (Is invalid %v)", err, errors.Is(err, ErrInvalid))
+	}
+	if Mark(nil, ErrInvalid) != nil {
+		t.Error("Mark(nil) != nil")
+	}
+}

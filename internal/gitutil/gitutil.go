@@ -227,3 +227,15 @@ func RemoteHead(url string) (string, error) {
 	}
 	return "", fmt.Errorf("%s has no default branch (is it empty?)", url)
 }
+
+// Clone clones url into dir (which must not exist, or be empty), checking
+// out branch. It never prompts for credentials; a remote that needs them
+// must get them from ssh-agent or a credential helper.
+func Clone(url, branch, dir string) error {
+	cmd := exec.Command("git", "clone", "--quiet", "--branch", branch, url, dir)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("git clone %s: %w: %s", url, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

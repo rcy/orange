@@ -16,6 +16,7 @@ import (
 	"orange/internal/api"
 	"orange/internal/client"
 	"orange/internal/domain"
+	"orange/internal/remote"
 	"orange/internal/service"
 )
 
@@ -75,17 +76,36 @@ func runServe(args []string) {
 
 func runInit(args []string) {
 	fs := flag.NewFlagSet("orange init", flag.ExitOnError)
-	base := fs.String("base", "", "the branch work is based on (default: the remote's HEAD)")
+	base := fs.String("base", "", "the branch work is based on (default: the remote's default branch)")
 	test := fs.String("test", "", "the command that runs the repo's tests")
 	pos := parse(fs, args)
 	if len(pos) != 1 {
 		fatalf("usage: orange init <owner/name | git-url> [-base branch] [-test command]")
 	}
-	r, err := client.New(home()).RegisterRepo(api.RegisterRepoRequest{Remote: pos[0], Base: *base, Test: *test})
+	rem, err := remote.Parse(pos[0])
 	check(err)
-	fmt.Printf("registered %s (%s, base %s)\n", r.Name, r.URL, r.Base)
-	if r.Test == "" {
-		fmt.Println("no test command yet; items will need one before they're built")
+	c := client.New(home())
+	fmt.Printf("registering %s\n", rem.Name)
+	fmt.Printf("  forge:   %s\n", rem.Forge)
+	fmt.Printf("  remote:  %s\n", rem.URL)
+	if *base != "" {
+		fmt.Printf("  base:    %s (from -base)\n", *base)
+	} else {
+		fmt.Printf("  base:    the remote's default branch\n")
+	}
+	fmt.Printf("the service is cloning %s into its home (%s); a large repo takes a while...\n", rem.URL, c.Home)
+	res, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: pos[0], Base: *base, Test: *test})
+	if err != nil {
+		fatalf("failed: %v\nnothing was registered", err)
+	}
+	fmt.Printf("cloned %s\n", res.Repo.URL)
+	fmt.Printf("  into:    %s\n", res.Clone.Dir)
+	fmt.Printf("  base:    %s at %s %q\n", res.Clone.Base, res.Clone.Commit, res.Clone.Subject)
+	fmt.Printf("registered %s\n", res.Repo.Name)
+	if res.Repo.Test != "" {
+		fmt.Printf("  test:    %s\n", res.Repo.Test)
+	} else {
+		fmt.Printf("  test:    none yet; items will need a test command before they're built\n")
 	}
 }
 
@@ -98,11 +118,10 @@ func runRepos(args []string) {
 		fmt.Println("no repos; register one with 'orange init owner/name'")
 	}
 	for _, r := range repos {
-		fmt.Printf("%s  %s  base %s", r.Name, r.URL, r.Base)
+		fmt.Printf("%s\n  remote:  %s\n  base:    %s\n  clone:   %s\n", r.Name, r.URL, r.Base, r.Dir)
 		if r.Test != "" {
-			fmt.Printf("  test %q", r.Test)
+			fmt.Printf("  test:    %s\n", r.Test)
 		}
-		fmt.Println()
 	}
 }
 

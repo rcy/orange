@@ -3,7 +3,8 @@
 // later forge adapters and UIs) goes through it.
 //
 //	GET  /repos                  the registered repos
-//	POST /repos                  register one: {"remote", "base"?, "test"?}
+//	POST /repos                  clone and register one: {"remote", "base"?, "test"?};
+//	                             replies {"repo", "clone"}
 //	GET  /items?repo=&state=&waiting=1
 //	                             items, by repo and number
 //	GET  /items/{repo}/{n}       one item (repo may contain slashes)
@@ -34,7 +35,6 @@ import (
 	"time"
 
 	"orange/internal/domain"
-	"orange/internal/gitutil"
 	"orange/internal/remote"
 	"orange/internal/service"
 )
@@ -42,12 +42,20 @@ import (
 // SocketName is the API socket's name in the service's home.
 const SocketName = "orange.sock"
 
-// RegisterRepoRequest is the body of POST /repos. An empty Base is read
-// from the remote's HEAD, which also checks the remote is reachable.
+// RegisterRepoRequest is the body of POST /repos. An empty Base is the
+// remote's default branch. The service clones the repo before registering
+// it, so the request takes as long as the clone.
 type RegisterRepoRequest struct {
 	Remote string `json:"remote"`
 	Base   string `json:"base,omitempty"`
 	Test   string `json:"test,omitempty"`
+}
+
+// RegisterRepoResponse is the reply to POST /repos: the repo, and the
+// clone the service made of it.
+type RegisterRepoResponse struct {
+	Repo  service.Repo  `json:"repo"`
+	Clone service.Clone `json:"clone"`
 }
 
 // CreateItemRequest is the body of POST /items.
@@ -73,9 +81,6 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// remoteHead finds a remote's default branch; tests replace it.
-var remoteHead = gitutil.RemoteHead
-
 // Handler serves svc's API.
 func Handler(svc *service.Service) http.Handler {
 	mux := http.NewServeMux()
@@ -89,26 +94,15 @@ func Handler(svc *service.Service) http.Handler {
 		}
 		rem, err := remote.Parse(req.Remote)
 		if err != nil {
-			fail(w, fmt.Errorf("%v: %w", err, domain.ErrInvalid))
+			fail(w, domain.Mark(err, domain.ErrInvalid))
 			return
 		}
-		if _, err := svc.Repo(rem.Name); err == nil {
-			fail(w, fmt.Errorf("repo %s: %w", rem.Name, domain.ErrExists))
-			return
-		}
-		base := req.Base
-		if base == "" {
-			if base, err = remoteHead(rem.URL); err != nil {
-				fail(w, fmt.Errorf("%v: %w", err, domain.ErrInvalid))
-				return
-			}
-		}
-		repo, err := svc.RegisterRepo(rem, base, req.Test)
+		repo, clone, err := svc.AddRepo(rem, req.Base, req.Test)
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		reply(w, http.StatusCreated, repo)
+		reply(w, http.StatusCreated, RegisterRepoResponse{Repo: repo, Clone: clone})
 	})
 	mux.HandleFunc("GET /items", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

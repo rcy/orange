@@ -7,6 +7,7 @@
 //
 //	orange.lock   held (flock) while a service has the home open
 //	orange.db     the evoke event store (SQLite), the only source of truth
+//	repos/<repo>  the service's own clone of each registered repo
 //	items/<repo>/<N>-<slug>.md
 //	              each item rendered from its events, read-only; rewritten
 //	              on every change, never read back
@@ -20,6 +21,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +32,7 @@ import (
 	"github.com/rcy/evoke"
 
 	"orange/internal/domain"
+	"orange/internal/gitutil"
 	"orange/internal/item"
 	"orange/internal/remote"
 	"orange/internal/workflow"
@@ -84,7 +87,7 @@ func Open(home string) (*Service, error) {
 		wf:    wf,
 		repos: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRepo(id) }),
 		items: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewItem(id, wf) }),
-		idx:   newIndex(wf, filepath.Join(home, "items")),
+		idx:   newIndex(wf, filepath.Join(home, "items"), filepath.Join(home, "repos")),
 	}
 	if err := st.ReplayFrom(0, s.idx.Publish); err != nil {
 		s.Close()
@@ -143,9 +146,76 @@ func (s *Service) Home() string { return s.home }
 // Workflow is the state machine items follow.
 func (s *Service) Workflow() workflow.Workflow { return s.wf }
 
-// RegisterRepo registers r with base as its base branch and test as the
-// default test command.
-func (s *Service) RegisterRepo(r remote.Remote, base, test string) (Repo, error) {
+// Clone describes the clone AddRepo made.
+type Clone struct {
+	Dir     string `json:"dir"`     // where it is on disk
+	Base    string `json:"base"`    // the branch checked out
+	Commit  string `json:"commit"`  // the base's commit, abbreviated
+	Subject string `json:"subject"` // and its subject line
+}
+
+// RepoDir is where the repo named name is cloned: repos/<name> in the home.
+func (s *Service) RepoDir(name string) string {
+	return filepath.Join(s.home, "repos", filepath.FromSlash(name))
+}
+
+// AddRepo clones r into RepoDir and registers it, with base as its base
+// branch (empty: the remote's default branch) and test as its default test
+// command. The clone is made in a temporary directory and moved into place
+// only once it succeeds, and the repo is registered only after that, so a
+// failed AddRepo leaves nothing registered and no partial clone. It logs
+// each step, as it can take a while.
+func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, error) {
+	if _, err := s.idx.repo(r.Name); err == nil {
+		return Repo{}, Clone{}, fmt.Errorf("repo %s: %w", r.Name, domain.ErrExists)
+	}
+	if base == "" {
+		log.Printf("%s: asking %s for its default branch", r.Name, r.URL)
+		b, err := gitutil.RemoteHead(r.URL)
+		if err != nil {
+			log.Printf("%s: %v", r.Name, err)
+			return Repo{}, Clone{}, domain.Mark(err, domain.ErrInvalid)
+		}
+		base = b
+	}
+	dir := s.RepoDir(r.Name)
+	if _, err := os.Stat(dir); err == nil {
+		return Repo{}, Clone{}, fmt.Errorf("%s already exists, but %s isn't registered; move it away and try again: %w", dir, r.Name, domain.ErrExists)
+	}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return Repo{}, Clone{}, err
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".clone-*")
+	if err != nil {
+		return Repo{}, Clone{}, err
+	}
+	log.Printf("%s: cloning %s (branch %s) into %s", r.Name, r.URL, base, dir)
+	if err := gitutil.Clone(r.URL, base, tmp); err != nil {
+		os.RemoveAll(tmp)
+		log.Printf("%s: clone failed: %v", r.Name, err)
+		return Repo{}, Clone{}, domain.Mark(err, domain.ErrInvalid)
+	}
+	head, err := gitutil.Run(tmp, "log", "-1", "--format=%h%x00%s")
+	if err != nil {
+		os.RemoveAll(tmp)
+		return Repo{}, Clone{}, err
+	}
+	commit, subject, _ := strings.Cut(head, "\x00")
+	if err := os.Rename(tmp, dir); err != nil {
+		os.RemoveAll(tmp)
+		return Repo{}, Clone{}, err
+	}
+	repo, err := s.registerRepo(r, base, test)
+	if err != nil {
+		os.RemoveAll(dir) // the clone just made; nothing else uses it yet
+		return Repo{}, Clone{}, err
+	}
+	log.Printf("%s: cloned into %s, %s at %s %q; registered", r.Name, dir, base, commit, subject)
+	return repo, Clone{Dir: dir, Base: base, Commit: commit, Subject: subject}, nil
+}
+
+// registerRepo records r's registration. AddRepo clones it first.
+func (s *Service) registerRepo(r remote.Remote, base, test string) (Repo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.repos.Handle(domain.RegisterRepo{Name: r.Name, Forge: r.Forge, URL: r.URL, Base: base, Test: test}); err != nil {

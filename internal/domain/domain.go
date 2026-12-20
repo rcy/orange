@@ -70,3 +70,19 @@ func RegisterEvents(r evoke.EventRegisterer) {
 		evoke.RegisterEvent(r, e)
 	}
 }
+
+// Mark returns err classified as kind (one of the Err values above): its
+// message is err's alone, but errors.Is(…, kind) holds. Use it for errors
+// from outside the domain, such as a failed clone, that should be reported
+// as kind.
+func Mark(err error, kind error) error {
+	if err == nil {
+		return nil
+	}
+	return marked{err, kind}
+}
+
+type marked struct{ err, kind error }
+
+func (m marked) Error() string   { return m.err.Error() }
+func (m marked) Unwrap() []error { return []error{m.err, m.kind} }
