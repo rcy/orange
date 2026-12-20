@@ -133,7 +133,7 @@ var (
 	recordLine = regexp.MustCompile(`^(tx|state):\s*(\S+)\s*$`)
 	stateMark  = regexp.MustCompile(`^# State (\S+)(?:\s|$)`)
 	// eventLine is the short event form: a line that is only "/<event>".
-	eventLine  = regexp.MustCompile(`^/([A-Za-z][A-Za-z0-9_-]*)$`)
+	eventLine = regexp.MustCompile(`^/([A-Za-z][A-Za-z0-9_-]*)$`)
 )
 
 // IsRecord reports whether line is an event record ("/event", or a legacy

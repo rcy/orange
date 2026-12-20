@@ -34,8 +34,8 @@ func TestShortSlug(t *testing.T) {
 
 func TestCleanDescription(t *testing.T) {
 	for raw, want := range map[string]string{
-		NewItemTemplate + "Add a thing\n": "---\ntest: make test\n---\n\n" + NewItemHeading + "\n\nAdd a thing",
-		"\n\n  body  \n\n":                "body",
+		NewItemTemplate + "Add a thing\n":  "---\ntest: make test\n---\n\n" + NewItemHeading + "\n\nAdd a thing",
+		"\n\n  body  \n\n":                 "body",
 		"  " + NewItemHeading + "  \n\n\n": NewItemHeading,
 	} {
 		if got := CleanDescription(raw); got != want {
@@ -46,11 +46,11 @@ func TestCleanDescription(t *testing.T) {
 
 func TestDescriptionBody(t *testing.T) {
 	for in, want := range map[string]string{
-		NewItemTemplate:                         "",
-		NewItemTemplate + "Add a thing\n":       "Add a thing",
-		"---\nrepo: ~/app\n---\nAnother thing":  "Another thing",
-		NewItemHeading + "\n\nbody\n":           "body",
-		"just text\n\nmore":                     "just text\n\nmore",
+		NewItemTemplate:                          "",
+		NewItemTemplate + "Add a thing\n":        "Add a thing",
+		"---\nrepo: ~/app\n---\nAnother thing":   "Another thing",
+		NewItemHeading + "\n\nbody\n":            "body",
+		"just text\n\nmore":                      "just text\n\nmore",
 		NewItemHeading + "\n# Heading\n\nbody\n": "# Heading\n\nbody",
 	} {
 		if got := DescriptionBody(in); got != want {
