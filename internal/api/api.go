@@ -9,7 +9,7 @@
 //	                             items, by repo and number
 //	GET  /items/{repo}/{n}       one item (repo may contain slashes)
 //	POST /items                  create a draft: {"repo", "title", "body"?, "actor"?}
-//	POST /events                 move an item: {"repo", "number", "event",
+//	POST /fire                   move an item by firing an event: {"repo", "number", "event",
 //	                             "expect_state"?, "note"?, "actor"?}
 //
 // Errors are {"error": "..."} with a status from the domain error: 404 not
@@ -66,7 +66,7 @@ type CreateItemRequest struct {
 	Actor *domain.Actor `json:"actor,omitempty"`
 }
 
-// FireRequest is the body of POST /events.
+// FireRequest is the body of POST /fire.
 type FireRequest struct {
 	Repo        string          `json:"repo"`
 	Number      int             `json:"number"`
@@ -135,7 +135,7 @@ func Handler(svc *service.Service) http.Handler {
 		}
 		reply(w, http.StatusCreated, it)
 	})
-	mux.HandleFunc("POST /events", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /fire", func(w http.ResponseWriter, r *http.Request) {
 		var req FireRequest
 		if !decode(w, r, &req) {
 			return

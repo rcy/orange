@@ -125,5 +125,5 @@ func (c *Client) CreateItem(repo, title, body string, by domain.Actor) (service.
 // Fire moves an item.
 func (c *Client) Fire(req api.FireRequest) (service.Item, error) {
 	var out service.Item
-	return out, c.do("POST", "/events", req, &out)
+	return out, c.do("POST", "/fire", req, &out)
 }
