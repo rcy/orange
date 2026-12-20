@@ -38,7 +38,7 @@ func me() domain.Actor {
 }
 
 // parse parses args with fs, allowing flags after positional arguments
-// (`orange event 3 revise -m "..."`), and returns the positional ones.
+// (`orange fire 3 revise -m "..."`), and returns the positional ones.
 func parse(fs *flag.FlagSet, args []string) []string {
 	var pos []string
 	for {
@@ -200,15 +200,15 @@ func runShow(args []string) {
 	fmt.Print(service.Markdown(it))
 }
 
-func runEvent(args []string) {
-	fs := flag.NewFlagSet("orange event", flag.ExitOnError)
+func runFire(args []string) {
+	fs := flag.NewFlagSet("orange fire", flag.ExitOnError)
 	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
 	note := fs.String("m", "", "a note recorded with the move (feedback with revise, answers with retry)")
 	expect := fs.String("expect", "", "fail unless the item is in this state")
 	as := fs.String("as", domain.KindHuman, "fire as human or engine (engine: to drive tick states by hand)")
 	pos := parse(fs, args)
 	if len(pos) != 2 {
-		fatalf("usage: orange event N <event> [-m note] [-expect state] [-as engine]")
+		fatalf("usage: orange fire N <event> [-m note] [-expect state] [-as engine]")
 	}
 	c := client.New(home())
 	repo, n := itemRef(c, *repoFlag, pos[0])
