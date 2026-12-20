@@ -45,7 +45,6 @@ type Item struct {
 	History  []Change  `json:"history"`
 	Created  time.Time `json:"created"`
 	Updated  time.Time `json:"updated"`
-	Path     string    `json:"path"` // the rendered markdown file
 }
 
 // Section is a section of an item's text, with who added it and when.
@@ -79,7 +78,6 @@ type Filter struct {
 type index struct {
 	mu      sync.RWMutex
 	wf      workflow.Workflow
-	itemDir string // where items are rendered
 	repoDir string // where repos are cloned
 
 	repos   map[uuid.UUID]*Repo
@@ -90,9 +88,9 @@ type index struct {
 	seq     int64             // the last event applied
 }
 
-func newIndex(wf workflow.Workflow, itemDir, repoDir string) *index {
+func newIndex(wf workflow.Workflow, repoDir string) *index {
 	return &index{
-		wf: wf, itemDir: itemDir, repoDir: repoDir,
+		wf: wf, repoDir: repoDir,
 		repos: map[uuid.UUID]*Repo{}, byName: map[string]uuid.UUID{},
 		items: map[uuid.UUID]*Item{}, byRef: map[itemKey]uuid.UUID{},
 		lastNum: map[uuid.UUID]int{},
@@ -108,31 +106,20 @@ type itemKey struct {
 // ref is how messages name an item: rcy.sh/test#3.
 func ref(repo string, n int) string { return fmt.Sprintf("%s#%d", repo, n) }
 
-// Publish applies one recorded event. During replay items aren't rendered;
-// Open renders them all once it's done. A projection error is logged, not
-// returned: the event is already stored, and failing here would only stop
-// the views from seeing the events after it.
+// Publish applies one recorded event, live or during replay. A projection
+// error is logged, not returned: the event is already stored, and failing
+// here would only stop the index from seeing the events after it.
 func (x *index) Publish(rec evoke.RecordedEvent, replay bool) error {
 	x.mu.Lock()
-	it, err := x.apply(rec)
-	x.mu.Unlock()
-	if err != nil {
+	defer x.mu.Unlock()
+	if err := x.apply(rec); err != nil {
 		log.Printf("index: event %d (%s): %v", rec.Sequence, rec.EventType, err)
-		return nil
-	}
-	if it != nil && !replay {
-		x.mu.RLock()
-		err := x.render(it)
-		x.mu.RUnlock()
-		if err != nil {
-			log.Printf("render %s: %v", ref(it.Repo, it.Number), err)
-		}
 	}
 	return nil
 }
 
-// apply updates the index for rec and returns the item it changed, if any.
-func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
+// apply updates the index for rec.
+func (x *index) apply(rec evoke.RecordedEvent) error {
 	x.seq = rec.Sequence
 	at := time.Unix(rec.RecordedAt, 0)
 	switch e := rec.Event.(type) {
@@ -140,11 +127,11 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 		x.repos[rec.AggregateID] = &Repo{ID: rec.AggregateID, Name: e.Name, Forge: e.Forge, URL: e.URL, Base: e.Base, Test: e.Test,
 			Dir: filepath.Join(x.repoDir, filepath.FromSlash(e.Name))}
 		x.byName[e.Name] = rec.AggregateID
-		return nil, nil
+		return nil
 	case domain.RepoFieldSet:
 		r, ok := x.repos[rec.AggregateID]
 		if !ok {
-			return nil, fmt.Errorf("unknown repo %s", rec.AggregateID)
+			return fmt.Errorf("unknown repo %s", rec.AggregateID)
 		}
 		switch e.Key {
 		case "base":
@@ -152,11 +139,11 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 		case "test":
 			r.Test = e.Value
 		}
-		return nil, nil
+		return nil
 	case domain.ItemCreated:
 		r, ok := x.repos[e.RepoID]
 		if !ok {
-			return nil, fmt.Errorf("item %s: unknown repo %s", rec.AggregateID, e.RepoID)
+			return fmt.Errorf("item %s: unknown repo %s", rec.AggregateID, e.RepoID)
 		}
 		it := &Item{
 			ID: rec.AggregateID, RepoID: e.RepoID, Repo: r.Name, Number: e.Number, Slug: e.Slug,
@@ -168,12 +155,12 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 		if e.Number > x.lastNum[e.RepoID] {
 			x.lastNum[e.RepoID] = e.Number
 		}
-		return it, nil
+		return nil
 	}
 
 	it, ok := x.items[rec.AggregateID]
 	if !ok {
-		return nil, fmt.Errorf("unknown item %s", rec.AggregateID)
+		return fmt.Errorf("unknown item %s", rec.AggregateID)
 	}
 	it.Updated = at
 	switch e := rec.Event.(type) {
@@ -192,9 +179,9 @@ func (x *index) apply(rec evoke.RecordedEvent) (*Item, error) {
 	case domain.SectionAppended:
 		it.Sections = append(it.Sections, Section{Section: e.Section, Actor: e.Actor, At: at})
 	default:
-		return nil, fmt.Errorf("unhandled event %T", rec.Event)
+		return fmt.Errorf("unhandled event %T", rec.Event)
 	}
-	return it, nil
+	return nil
 }
 
 // view returns a copy of it, safe to hand out, with its derived fields set.
@@ -212,7 +199,6 @@ func (x *index) view(it *Item) Item {
 	if v.Events == nil {
 		v.Events = []string{}
 	}
-	v.Path = x.pathFor(it)
 	return v
 }
 

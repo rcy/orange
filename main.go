@@ -22,9 +22,9 @@
 //	orange version         print the build's version and commit
 //
 // The service keeps everything in its home, $ORANGE_HOME (default
-// ~/.local/state/orange): the event store, the API socket, and each item
-// rendered read-only as markdown under items/<repo>/. Repos are registered by
-// remote, not by a checkout on your disk.
+// ~/.local/state/orange): the event store, the API socket, and its clones of
+// the registered repos. Repos are registered by remote, not by a checkout on
+// your disk. Items are rendered as markdown when shown, not kept as files.
 //
 // The packages:
 //

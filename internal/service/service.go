@@ -1,16 +1,14 @@
 // Package service is the orange service's core: it owns the event store,
 // applies every command through one serialized dispatcher, and keeps the
-// views the API serves (an in-memory index, and a rendered markdown file
-// per item). It knows nothing about HTTP; internal/api puts it on a socket.
+// in-memory index the API serves. It knows nothing about HTTP; internal/api
+// puts it on a socket. Items are rendered as markdown (Markdown) when asked
+// for, not kept on disk: the event store is the only state.
 //
 // Everything lives in the service's home directory:
 //
 //	orange.lock   held (flock) while a service has the home open
 //	orange.db     the evoke event store (SQLite), the only source of truth
 //	repos/<repo>  the service's own clone of each registered repo
-//	items/<repo>/<N>-<slug>.md
-//	              each item rendered from its events, read-only; rewritten
-//	              on every change, never read back
 //
 // Only one process may open a home: Open fails with ErrLocked while another
 // holds it. evoke's handlers load, decide and record without a version
@@ -87,17 +85,13 @@ func Open(home string) (*Service, error) {
 		wf:    wf,
 		repos: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRepo(id) }),
 		items: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewItem(id, wf) }),
-		idx:   newIndex(wf, filepath.Join(home, "items"), filepath.Join(home, "repos")),
+		idx:   newIndex(wf, filepath.Join(home, "repos")),
 	}
 	if err := st.ReplayFrom(0, s.idx.Publish); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("replaying the store: %w", err)
 	}
 	st.RegisterPublisher(s.idx)
-	if err := s.idx.renderAll(); err != nil {
-		s.Close()
-		return nil, err
-	}
 	return s, nil
 }
 

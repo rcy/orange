@@ -201,8 +201,8 @@ func TestItems(t *testing.T) {
 	}
 }
 
-// TestReplay closes and reopens the home: the views rebuilt from the store
-// match, numbering continues, and items are rendered again.
+// TestReplay closes and reopens the home: the index rebuilt from the
+// store matches, and numbering continues.
 func TestReplay(t *testing.T) {
 	home := t.TempDir()
 	s := open(t, home)
@@ -214,7 +214,6 @@ func TestReplay(t *testing.T) {
 	before, _ := s.Item("rcy.sh/test", 1)
 	s.Close()
 
-	os.RemoveAll(before.Path) // a lost rendering is rebuilt
 	s = open(t, home)
 	defer s.Close()
 	after, err := s.Item("rcy.sh/test", 1)
@@ -224,49 +223,34 @@ func TestReplay(t *testing.T) {
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("after replay:\n%+v\nwant\n%+v", after, before)
 	}
-	if _, err := os.Stat(after.Path); err != nil {
-		t.Errorf("not rendered after replay: %v", err)
-	}
 	if it, _ := s.CreateItem("rcy.sh/test", "Two", "", me); it.Number != 2 {
 		t.Errorf("number after replay = %d, want 2", it.Number)
 	}
+	if _, err := os.Stat(filepath.Join(home, "items")); err == nil {
+		t.Error("items/ exists; items are rendered on demand, not kept on disk")
+	}
 }
 
-func TestRender(t *testing.T) {
+func TestMarkdown(t *testing.T) {
 	s := open(t, t.TempDir())
 	defer s.Close()
 	addRepo(t, s, tangled(t))
 	s.CreateItem("rcy.sh/test", "Dark mode", "Add a toggle.", me)
-	it, err := s.Fire("rcy.sh/test", 1, "start", me, "", &domain.Section{Kind: "feedback", Body: "Keep it small."})
+	s.Fire("rcy.sh/test", 1, "start", me, "", &domain.Section{Kind: "feedback", Body: "Keep it small."})
+	it, err := s.Fire("rcy.sh/test", 1, "start", engine, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(it.Path, "/items/rcy.sh/test/1-dark-mode.md") {
-		t.Errorf("path = %s", it.Path)
-	}
-	data, err := os.ReadFile(it.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := string(data)
+	got := Markdown(it)
 	for _, want := range []string{
-		"repo: rcy.sh/test\nnumber: 1\nstate: plan\n",
+		"repo: rcy.sh/test\nnumber: 1\nstate: planning\nowner: engine\n",
 		"# Dark mode\n\nAdd a toggle.\n",
 		"## Feedback (", "rcy via test)\n\nKeep it small.\n",
 		"draft --start--> plan (rcy via test)",
+		"plan --start--> planning (engine via test)",
 	} {
 		if !strings.Contains(got, want) {
-			t.Errorf("rendered item lacks %q:\n%s", want, got)
+			t.Errorf("markdown lacks %q:\n%s", want, got)
 		}
-	}
-	if fi, _ := os.Stat(it.Path); fi.Mode().Perm() != 0o444 {
-		t.Errorf("mode %v, want read-only", fi.Mode().Perm())
-	}
-	if _, err := s.Fire("rcy.sh/test", 1, "start", engine, "", nil); err != nil {
-		t.Fatal(err) // re-rendering over a read-only file works
-	}
-	data, _ = os.ReadFile(it.Path)
-	if !strings.Contains(string(data), "plan --start--> planning (engine via test)") {
-		t.Errorf("not re-rendered:\n%s", data)
 	}
 }

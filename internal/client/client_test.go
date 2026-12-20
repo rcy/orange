@@ -143,7 +143,7 @@ func TestAPI(t *testing.T) {
 	}
 
 	got, err := c.Item("remote", 1)
-	if err != nil || got.State != "plan" || got.Path == "" {
+	if err != nil || got.State != "plan" {
 		t.Errorf("Item = %+v, %v", got, err)
 	}
 	if items, err := c.Items(service.Filter{Repo: "remote", State: "plan"}); err != nil || len(items) != 1 {

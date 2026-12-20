@@ -143,7 +143,7 @@ func runNew(args []string) {
 	}
 	it, err := c.CreateItem(repo, *title, *body, me())
 	check(err)
-	fmt.Printf("created %s#%d %q (%s)\n%s\n", it.Repo, it.Number, it.Title, it.State, it.Path)
+	fmt.Printf("created %s#%d %q (%s); 'orange show %d' to see it\n", it.Repo, it.Number, it.Title, it.State, it.Number)
 }
 
 func runStatus(args []string) {
@@ -177,8 +177,8 @@ func runStatus(args []string) {
 			}
 			fmt.Printf("  #%-4d %-14s %-7s %s\n", it.Number, it.State, owner, it.Title)
 			if it.Waiting {
-				waiting = append(waiting, fmt.Sprintf("%s:1: %s#%d %s: %s",
-					it.Path, it.Repo, it.Number, it.State, strings.Join(it.Events, ", ")))
+				waiting = append(waiting, fmt.Sprintf("  %s#%d %s: fire %s",
+					it.Repo, it.Number, it.State, strings.Join(it.Events, " or ")))
 			}
 		}
 	}
