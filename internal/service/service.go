@@ -1,0 +1,215 @@
+// Package service is the orange service's core: it owns the event store,
+// applies every command through one serialized dispatcher, and keeps the
+// views the API serves (an in-memory index, and a rendered markdown file
+// per item). It knows nothing about HTTP; internal/api puts it on a socket.
+//
+// Everything lives in the service's home directory:
+//
+//	orange.lock   held (flock) while a service has the home open
+//	orange.db     the evoke event store (SQLite), the only source of truth
+//	items/<repo>/<N>-<slug>.md
+//	              each item rendered from its events, read-only; rewritten
+//	              on every change, never read back
+//
+// Only one process may open a home: Open fails with ErrLocked while another
+// holds it. evoke's handlers load, decide and record without a version
+// check, so commands are serialized here instead; with one process and one
+// mutex, nothing interleaves.
+package service
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/google/uuid"
+	"github.com/rcy/evoke"
+
+	"orange/internal/domain"
+	"orange/internal/item"
+	"orange/internal/remote"
+	"orange/internal/workflow"
+)
+
+// ErrLocked means another process has the home open.
+var ErrLocked = errors.New("another orange service has this home open")
+
+// store is what the service needs from evoke's file store.
+type store interface {
+	evoke.EventStore
+	evoke.EventRegisterer
+	Close() error
+}
+
+// Service is an open home.
+type Service struct {
+	home string
+	lock *os.File
+
+	mu    sync.Mutex // serializes commands; see the package comment
+	store store
+	repos *evoke.AggregateHandler
+	items *evoke.AggregateHandler
+	wf    workflow.Workflow
+
+	idx *index
+}
+
+// Open locks home (creating it if needed), opens its store, and rebuilds the
+// views by replaying every event.
+func Open(home string) (*Service, error) {
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := lockHome(home)
+	if err != nil {
+		return nil, err
+	}
+	st, err := evoke.NewFileStore(filepath.Join(home, "orange.db"))
+	if err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("opening the store: %w", err)
+	}
+	domain.RegisterEvents(st)
+
+	wf := workflow.Default
+	s := &Service{
+		home:  home,
+		lock:  lock,
+		store: st,
+		wf:    wf,
+		repos: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRepo(id) }),
+		items: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewItem(id, wf) }),
+		idx:   newIndex(wf, filepath.Join(home, "items")),
+	}
+	if err := st.ReplayFrom(0, s.idx.Publish); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("replaying the store: %w", err)
+	}
+	st.RegisterPublisher(s.idx)
+	if err := s.idx.renderAll(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// lockHome takes the home's flock, failing at once if it's held.
+func lockHome(home string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(home, "orange.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%s: %w", home, ErrLocked)
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+// Close closes the store and releases the home.
+func (s *Service) Close() error {
+	err := s.store.Close()
+	if s.lock != nil {
+		s.lock.Close() // closing releases the flock
+		s.lock = nil
+	}
+	return err
+}
+
+// Home is the service's home directory.
+func (s *Service) Home() string { return s.home }
+
+// Workflow is the state machine items follow.
+func (s *Service) Workflow() workflow.Workflow { return s.wf }
+
+// RegisterRepo registers r with base as its base branch and test as the
+// default test command.
+func (s *Service) RegisterRepo(r remote.Remote, base, test string) (Repo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.repos.Handle(domain.RegisterRepo{Name: r.Name, Forge: r.Forge, URL: r.URL, Base: base, Test: test}); err != nil {
+		return Repo{}, err
+	}
+	return s.idx.repo(r.Name)
+}
+
+// SetRepoField sets one of domain.RepoFields.
+func (s *Service) SetRepoField(repo, key, value string) (Repo, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.repos.Handle(domain.SetRepoField{Repo: repo, Key: key, Value: value}); err != nil {
+		return Repo{}, err
+	}
+	return s.idx.repo(repo)
+}
+
+// Repos returns the registered repos, by name.
+func (s *Service) Repos() []Repo { return s.idx.repoList() }
+
+// Repo returns the repo named name.
+func (s *Service) Repo(name string) (Repo, error) { return s.idx.repo(name) }
+
+// CreateItem adds a draft to repo, numbered after the repo's last item and
+// named from its title.
+func (s *Service) CreateItem(repo, title, body string, by domain.Actor) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.idx.repo(repo); err != nil {
+		return Item{}, err
+	}
+	title = strings.TrimSpace(title)
+	n := s.idx.nextNumber(repo)
+	cmd := domain.CreateItem{Repo: repo, Number: n, Slug: item.FallbackSlug(title), Title: title, Body: strings.TrimSpace(body), Actor: by}
+	if err := s.items.Handle(cmd); err != nil {
+		return Item{}, err
+	}
+	return s.idx.item(repo, n)
+}
+
+// Items returns the items matching f, by repo and number.
+func (s *Service) Items(f Filter) []Item { return s.idx.itemList(f) }
+
+// Item returns item n of repo.
+func (s *Service) Item(repo string, n int) (Item, error) { return s.idx.item(repo, n) }
+
+// Fire moves item n of repo by event; see domain.Fire.
+func (s *Service) Fire(repo string, n int, event string, by domain.Actor, expect string, note *domain.Section) (Item, error) {
+	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
+		return domain.Fire{ID: id, Event: event, Actor: by, ExpectState: expect, Note: note}
+	})
+}
+
+// SetItemField sets one of domain.ItemFields.
+func (s *Service) SetItemField(repo string, n int, key, value string, by domain.Actor) (Item, error) {
+	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
+		return domain.SetItemField{ID: id, Key: key, Value: value, Actor: by}
+	})
+}
+
+// AppendSection adds a section to the item without moving it.
+func (s *Service) AppendSection(repo string, n int, sec domain.Section, by domain.Actor) (Item, error) {
+	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
+		return domain.AppendSection{ID: id, Section: sec, Actor: by}
+	})
+}
+
+func (s *Service) itemCommand(repo string, n int, cmd func(uuid.UUID) evoke.Command) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	it, err := s.idx.item(repo, n)
+	if err != nil {
+		return Item{}, err
+	}
+	if err := s.items.Handle(cmd(it.ID)); err != nil {
+		return Item{}, err
+	}
+	return s.idx.item(repo, n)
+}
