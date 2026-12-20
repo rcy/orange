@@ -16,6 +16,7 @@
 //	                       you (the default command)
 //	orange show N          print item N
 //	orange event N <ev>    move item N by event ev
+//	orange sql [query]     sqlite3, read-only, on the event store
 //	orange legacy <cmd>    the old file-based .orange/ queue (init, new,
 //	                       status, run), until the service runs agents
 //	orange version         print the build's version and commit
@@ -54,6 +55,7 @@ const usage = `usage: orange <command> [flags]
   status             items by repo and state, and what's waiting for you (default)
   show N             print item N
   event N <event>    move item N (-m note, -expect state, -as engine)
+  sql [query]        run sqlite3 (read-only) on the service's event store
   legacy <command>   the old .orange/ queue: init, new, status, run
   version            print the build's version and commit
 
@@ -86,6 +88,8 @@ func main() {
 		runShow(args)
 	case "event":
 		runEvent(args)
+	case "sql":
+		runSQL(args)
 	case "legacy":
 		runLegacy(args)
 	case "version", "-version", "--version":

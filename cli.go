@@ -344,3 +344,31 @@ func editText(initial string) (string, error) {
 	data, err := os.ReadFile(f.Name())
 	return string(data), err
 }
+
+// runSQL runs sqlite3, read-only, on the service's event store: the
+// interactive shell with no arguments, else args as its SQL and dot
+// commands. Read-only keeps the service the only writer; the store is in
+// WAL mode, so reading it while the service runs is safe.
+func runSQL(args []string) {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+		fmt.Print(`usage: orange sql [sql or .command ...]
+
+runs sqlite3 (read-only) on the service's event store, $ORANGE_HOME/orange.db;
+with no arguments, an interactive shell. For example:
+
+  orange sql .schema
+  orange sql "select sequence, datetime(recorded_at, 'unixepoch', 'localtime') as at, event_type, event_json from events"
+`)
+		return
+	}
+	bin, err := exec.LookPath("sqlite3")
+	if err != nil {
+		fatalf("sqlite3 not found on PATH")
+	}
+	db := filepath.Join(home(), "orange.db")
+	if _, err := os.Stat(db); err != nil {
+		fatalf("no event store at %s (has 'orange serve' run with this ORANGE_HOME?)", db)
+	}
+	argv := append([]string{"sqlite3", "-readonly", "-header", "-column", db}, args...)
+	check(syscall.Exec(bin, argv, os.Environ())) // only returns on failure
+}
