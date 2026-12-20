@@ -1,19 +1,16 @@
-// Orange queue: an item's state is `state:` in its frontmatter; events move
-// items between states. Items in progress live in .orange/; done items move
-// to .orange/completed/.
-// Edge labels are event names (the "/<event>" line recorded in the item;
-// older items may have "tx: <event>");
-// the table itself is workflow.Default in internal/workflow/workflow.go.
+// Orange's workflow: the states an item moves through, and the events that
+// move it. The table itself is workflow.Default in internal/workflow; the
+// service (orange serve) applies it, recording each move in its event log.
+// Fire an event with `orange fire N <event>` (or approve/revise/retry N).
 // Render: dot -Tsvg states.dot -o states.svg
 //
-// Node style  = who owns the state:
-//   red, bold        human: waiting for me (the "waiting for you" list,
-//                    "— your turn" in orange status)
-//   blue             tick's inbox: it picks work up from here
-//   gray, dashed     tick-owned, work in progress
+// Node style  = who owns the state, and so acts next (status's owner column):
+//   red, bold        human: waiting for you ("waiting for you" in orange status)
+//   blue             engine's inbox: it picks work up from here
+//   gray, dashed     engine-owned, work in progress
 // Edge style  = who fires the event:
-//   solid black  tick
-//   bold green   me (add "/<event>" at the end of the item)
+//   solid black  the engine
+//   bold green   you (orange fire / approve / revise / retry)
 digraph orange {
   rankdir=LR;
   node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11];
@@ -31,19 +28,19 @@ digraph orange {
   buildReview  [label="build-review",                       fillcolor="#ffd6d6", penwidth=2];
   merge        [label="merge\n\"merge this\"",              fillcolor="#cfe2ff"];
   mergeBlocked [label="merge-blocked",                      fillcolor="#ffd6d6", penwidth=2];
-  done         [label="done\nsquashed into main\n(completed/)", fillcolor="#d4edda", style="rounded,filled,dashed"];
+  done         [label="done\nsquashed into main",       fillcolor="#d4edda", style="rounded,filled,dashed"];
 
   // my events
   edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
   draft        -> plan        [label="start"];
   planReview   -> build       [label="approve"];
-  planReview   -> plan        [label="revise\n(after ## Feedback)"];
-  buildBlocked -> build       [label="retry\n(after ## Answers /\nresolving a conflict)"];
-  buildReview  -> build       [label="revise\n(after ## Feedback)"];
+  planReview   -> plan        [label="revise\n(with feedback)"];
+  buildBlocked -> build       [label="retry\n(with answers /\nafter resolving a conflict)"];
+  buildReview  -> build       [label="revise\n(with feedback)"];
   buildReview  -> merge       [label="approve"];
   mergeBlocked -> merge       [label="retry\n(after fixing the cause)"];
 
-  // tick's events
+  // the engine's events
   edge [color="black", fontcolor="black", penwidth=1];
   plan         -> planning    [label="start\n(claim, after: dep done)"];
   planning     -> planReview  [label="done\n(## Plan or ## Split)"];
@@ -57,7 +54,7 @@ digraph orange {
   merge        -> mergeBlocked [label="blocked\n(unsafe / conflict /\ntests fail)", style=dashed];
   split        -> done        [label="done\n(all children\ncompleted)"];
 
-  // a split spawns child items (not an event: new files, state: plan)
+  // a split spawns child items (not an event: new items, in plan)
   edge [color="#1565c0", fontcolor="#1565c0", style=dotted, penwidth=1.5];
   build        -> plan        [label="spawn step items\n(parent:, after:)", constraint=false];
 
