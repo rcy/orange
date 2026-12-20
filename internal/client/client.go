@@ -4,6 +4,7 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"orange/internal/api"
@@ -126,4 +128,64 @@ func (c *Client) CreateItem(repo, title, body string, by domain.Actor) (service.
 func (c *Client) Fire(req api.FireRequest) (service.Item, error) {
 	var out service.Item
 	return out, c.do("POST", "/fire", req, &out)
+}
+
+// Events calls fn with each event in the log after sequence number since,
+// in order, reading GET /events. If follow is set it keeps waiting for new
+// events until fn returns an error (which Events returns) or the service
+// ends the stream; otherwise it returns once it has caught up.
+func (c *Client) Events(since int64, follow bool, fn func(service.Record) error) error {
+	path := fmt.Sprintf("/events?since=%d", since)
+	if !follow {
+		path += "&follow=0"
+	}
+	req, err := http.NewRequest("GET", "http://orange"+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		if errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED) {
+			return fmt.Errorf("%w (no service at %s)", ErrNotRunning, filepath.Join(c.Home, api.SocketName))
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		var e api.Error
+		if json.NewDecoder(resp.Body).Decode(&e) != nil || e.Error == "" {
+			e.Error = resp.Status
+		}
+		return &Error{Status: resp.StatusCode, Msg: e.Error}
+	}
+	// Server-sent events: "field: value" lines, a blank line ends each
+	// event, and lines starting with ":" are comments (heartbeats).
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	var kind, data string
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case line == "":
+			if data != "" {
+				if kind == "error" {
+					return fmt.Errorf("event stream: %s", data)
+				}
+				var rec service.Record
+				if err := json.Unmarshal([]byte(data), &rec); err != nil {
+					return fmt.Errorf("event stream: %w", err)
+				}
+				if err := fn(rec); err != nil {
+					return err
+				}
+			}
+			kind, data = "", ""
+		case strings.HasPrefix(line, ":"):
+		case strings.HasPrefix(line, "event: "):
+			kind = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data: "):
+			data += strings.TrimPrefix(line, "data: ")
+		}
+	}
+	return sc.Err()
 }

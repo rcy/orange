@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -173,4 +174,77 @@ func TestParseRef(t *testing.T) {
 			t.Errorf("ParseRef(%q): want an error", in)
 		}
 	}
+}
+
+var errStop = errors.New("stop")
+
+func TestEvents(t *testing.T) {
+	dir := home(t)
+	serve(t, dir)
+	c := New(dir)
+	if _, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: bareRemote(t)}); err != nil {
+		t.Fatal(err)
+	}
+	c.CreateItem("remote", "One", "", me)
+
+	var types []string
+	err := c.Events(0, false, func(r service.Record) error {
+		types = append(types, r.Type)
+		return nil
+	})
+	if err != nil || !reflect.DeepEqual(types, []string{"RepoRegistered", "ItemCreated"}) {
+		t.Fatalf("history: %v, %v", types, err)
+	}
+
+	// Follow from seq 1: get ItemCreated from the replay, then the
+	// transition fired while following, each once.
+	got := make(chan service.Record, 10)
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Events(1, true, func(r service.Record) error {
+			got <- r
+			if r.Type == "Transitioned" {
+				return errStop
+			}
+			return nil
+		})
+	}()
+	if r := <-got; r.Seq != 2 || r.Type != "ItemCreated" {
+		t.Errorf("first followed event = %d %s, want 2 ItemCreated", r.Seq, r.Type)
+	}
+	if _, err := c.Fire(api.FireRequest{Repo: "remote", Number: 1, Event: "start", Actor: &me}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, errStop) {
+			t.Errorf("follow ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the fired event never arrived")
+	}
+	if r := <-got; r.Seq != 3 || r.Type != "Transitioned" {
+		t.Errorf("live event = %d %s, want 3 Transitioned", r.Seq, r.Type)
+	}
+	if len(got) != 0 {
+		t.Errorf("%d extra events (duplicates?)", len(got))
+	}
+
+	if err := c.Events(-1, false, func(service.Record) error { return nil }); status(err) != http.StatusBadRequest {
+		t.Errorf("since -1: %v, want 400", err)
+	}
+}
+
+// TestEventsShutdown: a client following the log doesn't keep the service
+// from shutting down; serve's cleanup fails the test if Serve errs.
+func TestEventsShutdown(t *testing.T) {
+	dir := home(t)
+	serve(t, dir)
+	started := make(chan bool)
+	go New(dir).Events(0, true, func(service.Record) error { return nil })
+	go func() {
+		time.Sleep(100 * time.Millisecond) // let the stream open
+		close(started)
+	}()
+	<-started
 }

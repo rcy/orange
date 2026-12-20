@@ -58,6 +58,7 @@ type Service struct {
 	wf    workflow.Workflow
 
 	idx *index
+	hub *hub // live events, for Subscribe
 }
 
 // Open locks home (creating it if needed), opens its store, and rebuilds the
@@ -86,12 +87,14 @@ func Open(home string) (*Service, error) {
 		repos: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRepo(id) }),
 		items: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewItem(id, wf) }),
 		idx:   newIndex(wf, filepath.Join(home, "repos")),
+		hub:   &hub{subs: map[chan Record]bool{}},
 	}
 	if err := st.ReplayFrom(0, s.idx.Publish); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("replaying the store: %w", err)
 	}
 	st.RegisterPublisher(s.idx)
+	st.RegisterPublisher(s.hub)
 	return s, nil
 }
 

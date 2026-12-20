@@ -11,6 +11,13 @@
 //	POST /items                  create a draft: {"repo", "title", "body"?, "actor"?}
 //	POST /fire                   move an item by firing an event: {"repo", "number", "event",
 //	                             "expect_state"?, "note"?, "actor"?}
+//	GET  /events?since=N&follow=0
+//	                             the event log as server-sent events, after
+//	                             sequence number N (or the Last-Event-ID
+//	                             header; default: from the start), then
+//	                             each new event as it is recorded, unless
+//	                             follow=0. Each is "id: <seq>", "event:
+//	                             <type>" and "data: <service.Record JSON>".
 //
 // Errors are {"error": "..."} with a status from the domain error: 404 not
 // found, 409 already exists or not in the expected state, 400 invalid, 422
@@ -81,9 +88,13 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// Handler serves svc's API.
-func Handler(svc *service.Service) http.Handler {
+// Handler serves svc's API. Event streams end when stop is closed, so a
+// server can shut down while clients are following the log.
+func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
+		streamEvents(w, r, svc, stop)
+	})
 	mux.HandleFunc("GET /repos", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, svc.Repos())
 	})
@@ -227,7 +238,9 @@ func Serve(ctx context.Context, svc *service.Service) error {
 		ln.Close()
 		return err
 	}
-	srv := &http.Server{Handler: Handler(svc), ReadHeaderTimeout: 10 * time.Second}
+	stop := make(chan struct{})
+	srv := &http.Server{Handler: Handler(svc, stop), ReadHeaderTimeout: 10 * time.Second}
+	srv.RegisterOnShutdown(func() { close(stop) })
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	select {
@@ -237,5 +250,87 @@ func Serve(ctx context.Context, svc *service.Service) error {
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return srv.Shutdown(shutdown)
+	}
+}
+
+// heartbeat is how often an idle event stream sends a comment, so clients
+// and proxies can tell it's alive.
+var heartbeat = 15 * time.Second
+
+// streamEvents serves GET /events. It subscribes before replaying, so no
+// event recorded meanwhile is missed, and skips live events the replay
+// already sent.
+func streamEvents(w http.ResponseWriter, r *http.Request, svc *service.Service, stop <-chan struct{}) {
+	since := int64(0)
+	arg := r.URL.Query().Get("since")
+	if arg == "" {
+		arg = r.Header.Get("Last-Event-ID")
+	}
+	if arg != "" {
+		n, err := strconv.ParseInt(arg, 10, 64)
+		if err != nil || n < 0 {
+			fail(w, fmt.Errorf("since %q is not a sequence number: %w", arg, domain.ErrInvalid))
+			return
+		}
+		since = n
+	}
+	follow := r.URL.Query().Get("follow") != "0"
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, errors.New("streaming unsupported"))
+		return
+	}
+
+	live, unsubscribe := svc.Subscribe()
+	defer unsubscribe()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	last := since
+	send := func(rec service.Record) error {
+		data, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", rec.Seq, rec.Type, data); err != nil {
+			return err
+		}
+		last = rec.Seq
+		return nil
+	}
+	if err := svc.Replay(since, send); err != nil {
+		fmt.Fprintf(w, "event: error\ndata: %q\n\n", err.Error())
+		return
+	}
+	flusher.Flush()
+	if !follow {
+		return
+	}
+	tick := time.NewTicker(heartbeat)
+	defer tick.Stop()
+	for {
+		select {
+		case rec, ok := <-live:
+			if !ok {
+				return // fell too far behind; the client reconnects with since
+			}
+			if rec.Seq <= last {
+				continue // already sent by the replay
+			}
+			if send(rec) != nil {
+				return
+			}
+			flusher.Flush()
+		case <-tick.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case <-r.Context().Done():
+			return
+		case <-stop:
+			return
+		}
 	}
 }

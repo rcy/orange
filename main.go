@@ -16,6 +16,9 @@
 //	                       you (the default command)
 //	orange show N          print item N
 //	orange fire N <ev>     move item N by firing event ev
+//	orange approve N       fire approve; revise N and retry N also take
+//	                       your feedback or answers, from -m or $EDITOR
+//	orange events [-f]     print (and follow) the event log
 //	orange sql [query]     sqlite3, read-only, on the event store
 //	orange legacy <cmd>    the old file-based .orange/ queue (init, new,
 //	                       status, run), until the service runs agents
@@ -55,6 +58,10 @@ const usage = `usage: orange <command> [flags]
   status             items by repo and state, and what's waiting for you (default)
   show N             print item N
   fire N <event>     move item N by an event (-m note, -expect state, -as engine)
+  approve N          fire approve on item N
+  revise N           fire revise, with feedback from -m or $EDITOR
+  retry N            fire retry, with answers from -m or $EDITOR
+  events             print the event log (-since N; -f to keep following it)
   sql [query]        run sqlite3 (read-only) on the service's event store
   legacy <command>   the old .orange/ queue: init, new, status, run
   version            print the build's version and commit
@@ -88,6 +95,14 @@ func main() {
 		runShow(args)
 	case "fire":
 		runFire(args)
+	case "approve":
+		runShortcut("approve", false, args)
+	case "revise":
+		runShortcut("revise", true, args)
+	case "retry":
+		runShortcut("retry", true, args)
+	case "events":
+		runEvents(args)
 	case "sql":
 		runSQL(args)
 	case "legacy":

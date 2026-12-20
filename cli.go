@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -220,15 +221,57 @@ func runFire(args []string) {
 	if *as != domain.KindHuman {
 		by = domain.Actor{Kind: *as, ID: os.Getenv("USER"), Source: "cli"}
 	}
-	req := api.FireRequest{Repo: repo, Number: n, Event: pos[1], ExpectState: *expect, Actor: &by}
-	if *note != "" {
-		req.Note = &domain.Section{Kind: noteKind(pos[1]), Body: *note}
+	fire(c, repo, n, pos[1], *note, *expect, by)
+}
+
+// fire fires event on item n of repo, with note (if any) as a section,
+// and prints the move.
+func fire(c *client.Client, repo string, n int, event, note, expect string, by domain.Actor) {
+	req := api.FireRequest{Repo: repo, Number: n, Event: event, ExpectState: expect, Actor: &by}
+	if note != "" {
+		req.Note = &domain.Section{Kind: noteKind(event), Body: note}
 	}
-	before, err := c.Item(repo, n)
-	check(err)
 	it, err := c.Fire(req)
 	check(err)
-	fmt.Printf("%s#%d: %s --%s--> %s\n", it.Repo, it.Number, before.State, pos[1], it.State)
+	last := it.History[len(it.History)-1]
+	fmt.Printf("%s#%d: %s --%s--> %s\n", it.Repo, it.Number, last.From, last.Event, last.To)
+}
+
+// runShortcut is `orange approve|revise|retry N`: fire event as you. For
+// revise and retry (askNote), the note (your feedback or answers) comes
+// from -m, or else from $EDITOR, which shows the item for reference; an
+// empty note cancels. With an -m, approve records it too.
+func runShortcut(event string, askNote bool, args []string) {
+	fs := flag.NewFlagSet("orange "+event, flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
+	note := fs.String("m", "", "the "+noteKind(event)+" to record with it")
+	pos := parse(fs, args)
+	if len(pos) != 1 {
+		fatalf("usage: orange %s N [-m %s]", event, noteKind(event))
+	}
+	c := client.New(home())
+	repo, n := itemRef(c, *repoFlag, pos[0])
+	if askNote && *note == "" {
+		it, err := c.Item(repo, n)
+		check(err)
+		text, err := editText(noteTemplate(it, event))
+		check(err)
+		text, _, _ = strings.Cut(text, scissors)
+		if *note = strings.TrimSpace(text); *note == "" {
+			fatalf("empty %s; nothing fired", noteKind(event))
+		}
+	}
+	fire(c, repo, n, event, *note, "", me())
+}
+
+// noteTemplate is what $EDITOR opens for revise and retry: room for the
+// note above the scissors line, and the item below it for reference.
+func noteTemplate(it service.Item, event string) string {
+	return "\n\n" + scissors + "\n" +
+		"# Your " + noteKind(event) + " for " + it.Repo + "#" + strconv.Itoa(it.Number) + ", sent with '" + event + "'.\n" +
+		"# Write it above the line; everything from the line down is ignored, and\n" +
+		"# an empty " + noteKind(event) + " fires nothing. The item, for reference:\n\n" +
+		service.Markdown(it)
 }
 
 // noteKind is the kind of section a note becomes with event.
@@ -375,4 +418,22 @@ with no arguments, an interactive shell. For example:
 	}
 	argv := append([]string{"sqlite3", "-readonly", "-header", "-column", db}, args...)
 	check(syscall.Exec(bin, argv, os.Environ())) // only returns on failure
+}
+
+// runEvents prints the event log, one event per line, and with -f keeps
+// following it.
+func runEvents(args []string) {
+	fs := flag.NewFlagSet("orange events", flag.ExitOnError)
+	since := fs.Int64("since", 0, "start after this sequence number")
+	follow := fs.Bool("f", false, "keep printing events as they're recorded")
+	parse(fs, args)
+	err := client.New(home()).Events(*since, *follow, func(r service.Record) error {
+		data, err := json.Marshal(r.Event)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%-5d %s  %-15s %s  %s\n", r.Seq, r.At.Local().Format("2006-01-02 15:04:05"), r.Type, r.AggregateID.String()[:8], data)
+		return nil
+	})
+	check(err)
 }
