@@ -171,7 +171,11 @@ func runStatus(args []string) {
 		its := byRepo[r.Name]
 		fmt.Printf("%s (%d)\n", r.Name, len(its))
 		for _, it := range its {
-			fmt.Printf("  #%-4d %-14s %s\n", it.Number, it.State, it.Title)
+			owner := it.Owner
+			if owner == "" {
+				owner = "-"
+			}
+			fmt.Printf("  #%-4d %-14s %-7s %s\n", it.Number, it.State, owner, it.Title)
 			if it.Waiting {
 				waiting = append(waiting, fmt.Sprintf("%s:1: %s#%d %s: %s",
 					it.Path, it.Repo, it.Number, it.State, strings.Join(it.Events, ", ")))

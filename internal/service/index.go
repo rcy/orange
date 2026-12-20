@@ -36,6 +36,7 @@ type Item struct {
 	Title    string    `json:"title"`
 	Body     string    `json:"body"`
 	State    string    `json:"state"`
+	Owner    string    `json:"owner"`   // who acts next: human, engine, or "" when done
 	Waiting  bool      `json:"waiting"` // a human acts next
 	Events   []string  `json:"events"`  // the events valid in State
 	Test     string    `json:"test,omitempty"`
@@ -205,7 +206,8 @@ func (x *index) view(it *Item) Item {
 	v.Sections = append([]Section{}, it.Sections...)
 	v.History = append([]Change{}, it.History...)
 	st, _ := x.wf.State(it.State)
-	v.Waiting = st.Owner == "human"
+	v.Owner = domain.OwnerKind(st.Owner)
+	v.Waiting = v.Owner == domain.KindHuman
 	v.Events = x.wf.Events(it.State)
 	if v.Events == nil {
 		v.Events = []string{}

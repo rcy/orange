@@ -62,6 +62,9 @@ func (x *index) renderAll() error {
 func Markdown(it Item) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "---\nrepo: %s\nnumber: %d\nstate: %s\n", it.Repo, it.Number, it.State)
+	if it.Owner != "" {
+		fmt.Fprintf(&b, "owner: %s\n", it.Owner)
+	}
 	if it.Test != "" {
 		fmt.Fprintf(&b, "test: %s\n", it.Test)
 	}

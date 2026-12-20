@@ -161,7 +161,7 @@ func TestItems(t *testing.T) {
 	if a.RepoID != repo.ID || a.Repo != "rcy.sh/test" || a.ID == b.ID {
 		t.Errorf("item %s in repo %s (%s), want repo %s", a.ID, a.RepoID, a.Repo, repo.ID)
 	}
-	if a.Slug != "add-dark-mode" || a.Title != "Add dark mode!" || a.State != "draft" || !a.Waiting {
+	if a.Slug != "add-dark-mode" || a.Title != "Add dark mode!" || a.State != "draft" || !a.Waiting || a.Owner != domain.KindHuman {
 		t.Errorf("item = %+v", a)
 	}
 	if !reflect.DeepEqual(a.Events, []string{"start"}) {
@@ -172,7 +172,7 @@ func TestItems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if it.State != "plan" || it.Waiting || len(it.History) != 1 || len(it.Sections) != 1 {
+	if it.State != "plan" || it.Waiting || it.Owner != domain.KindEngine || len(it.History) != 1 || len(it.Sections) != 1 {
 		t.Errorf("after start: %+v", it)
 	}
 	if _, err := s.Fire("rcy.sh/test", 1, "start", me, "", nil); !errors.Is(err, domain.ErrNotAllowed) {

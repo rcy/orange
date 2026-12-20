@@ -172,7 +172,7 @@ func (it *Item) fire(c Fire) ([]evoke.Event, error) {
 		return nil, fmt.Errorf("%q in %s (%s): %w", c.Event, from, valid, ErrBadEvent)
 	}
 	st, _ := it.WF.State(from)
-	if owner := ownerKind(st.Owner); owner != c.Actor.Kind {
+	if owner := OwnerKind(st.Owner); owner != c.Actor.Kind {
 		return nil, fmt.Errorf("%s can't fire %q in %s, which is the %s's: %w",
 			kindOrNobody(c.Actor.Kind), c.Event, from, owner, ErrNotAllowed)
 	}
@@ -187,8 +187,10 @@ func (it *Item) fire(c Fire) ([]evoke.Event, error) {
 	return append(evs, Transitioned{Event: c.Event, From: from, To: to, Actor: c.Actor}), nil
 }
 
-// ownerKind maps a workflow state's Owner to the actor kind that owns it.
-func ownerKind(owner string) string {
+// OwnerKind maps a workflow state's Owner to the kind of actor that owns
+// it, and so acts next on items in it: KindHuman or KindEngine, or "" for
+// a final state, which no one acts on.
+func OwnerKind(owner string) string {
 	if owner == "tick" {
 		return KindEngine
 	}
