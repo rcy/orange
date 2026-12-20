@@ -1,0 +1,232 @@
+package domain
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/rcy/evoke"
+
+	"orange/internal/workflow"
+)
+
+// ItemCreated: a new item, in the workflow's first state (draft).
+type ItemCreated struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Slug   string `json:"slug"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	State  string `json:"state"`
+	Actor  Actor  `json:"actor"`
+}
+
+// ItemFieldSet: one of ItemFields changed.
+type ItemFieldSet struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	Actor Actor  `json:"actor"`
+}
+
+// Transitioned: Event moved the item from From to To.
+type Transitioned struct {
+	Event string `json:"event"`
+	From  string `json:"from"`
+	To    string `json:"to"`
+	Actor Actor  `json:"actor"`
+}
+
+// SectionAppended: a section was added to the item's text.
+type SectionAppended struct {
+	Section
+	Actor Actor `json:"actor"`
+}
+
+// Section is a titled part of an item's text after its body: a plan,
+// feedback, answers, a Blocked note.
+type Section struct {
+	Kind    string `json:"kind"`    // what it is, e.g. "plan", "feedback", "answers", "blocked", "note"
+	Heading string `json:"heading"` // its title; defaults to Kind, capitalized
+	Body    string `json:"body"`
+}
+
+// ItemFields are the item settings SetItemField may change. An empty test
+// or base means the repo's.
+var ItemFields = []string{"title", "test", "base"}
+
+// CreateItem creates item Number in Repo. The service picks the number.
+type CreateItem struct {
+	Repo   string
+	Number int
+	Slug   string
+	Title  string
+	Body   string
+	Actor  Actor
+}
+
+func (c CreateItem) AggregateID() uuid.UUID { return ItemID(c.Repo, c.Number) }
+
+// SetItemField sets one of ItemFields.
+type SetItemField struct {
+	ID         uuid.UUID
+	Key, Value string
+	Actor      Actor
+}
+
+func (c SetItemField) AggregateID() uuid.UUID { return c.ID }
+
+// Fire moves the item by Event. If ExpectState is set, the item must be in
+// it (so two clients can't both act on the same state). Note, if set, is
+// appended as a section in the same record as the move: feedback with a
+// revise, answers with a retry.
+type Fire struct {
+	ID          uuid.UUID
+	Event       string
+	Actor       Actor
+	ExpectState string
+	Note        *Section
+}
+
+func (c Fire) AggregateID() uuid.UUID { return c.ID }
+
+// AppendSection adds a section to the item without moving it.
+type AppendSection struct {
+	ID      uuid.UUID
+	Section Section
+	Actor   Actor
+}
+
+func (c AppendSection) AggregateID() uuid.UUID { return c.ID }
+
+// Item is one piece of work. Its state changes only through Fire.
+type Item struct {
+	ID      uuid.UUID
+	WF      workflow.Workflow
+	Created bool
+	ItemCreated
+	Test, Base string
+}
+
+// NewItem returns the empty Item aggregate for id, following wf.
+func NewItem(id uuid.UUID, wf workflow.Workflow) *Item { return &Item{ID: id, WF: wf} }
+
+func (it *Item) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
+	if c, ok := cmd.(CreateItem); ok {
+		return it.create(c)
+	}
+	if !it.Created {
+		return nil, fmt.Errorf("item %s: %w", cmd.AggregateID(), ErrNotFound)
+	}
+	switch c := cmd.(type) {
+	case SetItemField:
+		if !slices.Contains(ItemFields, c.Key) {
+			return nil, fmt.Errorf("item field %q (want one of %v): %w", c.Key, ItemFields, ErrInvalid)
+		}
+		if c.Key == "title" && strings.TrimSpace(c.Value) == "" {
+			return nil, fmt.Errorf("title can't be empty: %w", ErrInvalid)
+		}
+		return []evoke.Event{ItemFieldSet{Key: c.Key, Value: c.Value, Actor: c.Actor}}, nil
+	case Fire:
+		return it.fire(c)
+	case AppendSection:
+		sec, err := checkSection(c.Section)
+		if err != nil {
+			return nil, err
+		}
+		return []evoke.Event{SectionAppended{Section: sec, Actor: c.Actor}}, nil
+	}
+	return nil, fmt.Errorf("item: unknown command %T", cmd)
+}
+
+func (it *Item) create(c CreateItem) ([]evoke.Event, error) {
+	if it.Created {
+		return nil, fmt.Errorf("item %s#%d: %w", c.Repo, c.Number, ErrExists)
+	}
+	if c.Repo == "" || c.Number < 1 || c.Slug == "" || strings.TrimSpace(c.Title) == "" {
+		return nil, fmt.Errorf("item needs a repo, a number, a slug and a title: %w", ErrInvalid)
+	}
+	if len(it.WF.States) == 0 {
+		return nil, fmt.Errorf("item: no workflow: %w", ErrInvalid)
+	}
+	return []evoke.Event{ItemCreated{
+		Repo: c.Repo, Number: c.Number, Slug: c.Slug, Title: c.Title, Body: c.Body,
+		State: it.WF.States[0].Name, Actor: c.Actor,
+	}}, nil
+}
+
+func (it *Item) fire(c Fire) ([]evoke.Event, error) {
+	from := it.State
+	if c.ExpectState != "" && c.ExpectState != from {
+		return nil, fmt.Errorf("%s#%d is in %s, not %s: %w", it.Repo, it.Number, from, c.ExpectState, ErrConflict)
+	}
+	to, ok := it.WF.Next(from, c.Event)
+	if !ok {
+		return nil, fmt.Errorf("%q in %s (use %s): %w", c.Event, from, it.WF.Hint(from), ErrBadEvent)
+	}
+	st, _ := it.WF.State(from)
+	if owner := ownerKind(st.Owner); owner != c.Actor.Kind {
+		return nil, fmt.Errorf("%s can't fire %q in %s, which is the %s's: %w",
+			kindOrNobody(c.Actor.Kind), c.Event, from, owner, ErrNotAllowed)
+	}
+	var evs []evoke.Event
+	if c.Note != nil {
+		sec, err := checkSection(*c.Note)
+		if err != nil {
+			return nil, err
+		}
+		evs = append(evs, SectionAppended{Section: sec, Actor: c.Actor})
+	}
+	return append(evs, Transitioned{Event: c.Event, From: from, To: to, Actor: c.Actor}), nil
+}
+
+// ownerKind maps a workflow state's Owner to the actor kind that owns it.
+func ownerKind(owner string) string {
+	if owner == "tick" {
+		return KindEngine
+	}
+	return owner
+}
+
+func kindOrNobody(kind string) string {
+	if kind == "" {
+		return "an actor with no kind"
+	}
+	return kind
+}
+
+func checkSection(s Section) (Section, error) {
+	s.Kind = strings.TrimSpace(s.Kind)
+	s.Body = strings.TrimSpace(s.Body)
+	if s.Kind == "" || s.Body == "" {
+		return s, fmt.Errorf("a section needs a kind and a body: %w", ErrInvalid)
+	}
+	if strings.TrimSpace(s.Heading) == "" {
+		s.Heading = strings.ToUpper(s.Kind[:1]) + s.Kind[1:]
+	}
+	return s, nil
+}
+
+func (it *Item) Apply(e evoke.Event) error {
+	switch e := e.(type) {
+	case ItemCreated:
+		it.Created = true
+		it.ItemCreated = e
+	case ItemFieldSet:
+		switch e.Key {
+		case "title":
+			it.Title = e.Value
+		case "test":
+			it.Test = e.Value
+		case "base":
+			it.Base = e.Value
+		}
+	case Transitioned:
+		it.State = e.To
+	case SectionAppended:
+		// Sections are text; the aggregate's decisions don't depend on them.
+	default:
+		return fmt.Errorf("item: unknown event %T", e)
+	}
+	return nil
+}

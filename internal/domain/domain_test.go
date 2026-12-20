@@ -1,0 +1,247 @@
+package domain
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/rcy/evoke"
+
+	"orange/internal/workflow"
+)
+
+var (
+	me     = Actor{Kind: KindHuman, ID: "rcy", Source: "test"}
+	engine = Actor{Kind: KindEngine, Source: "test"}
+)
+
+// do handles cmd on agg and applies the events it returns, as the store
+// would after recording them.
+func do(t *testing.T, agg evoke.Aggregate, cmd evoke.Command) ([]evoke.Event, error) {
+	t.Helper()
+	evs, err := agg.HandleCommand(cmd)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range evs {
+		if err := agg.Apply(e); err != nil {
+			t.Fatalf("Apply(%T): %v", e, err)
+		}
+	}
+	return evs, nil
+}
+
+func must(t *testing.T, agg evoke.Aggregate, cmd evoke.Command) []evoke.Event {
+	t.Helper()
+	evs, err := do(t, agg, cmd)
+	if err != nil {
+		t.Fatalf("%T: %v", cmd, err)
+	}
+	return evs
+}
+
+func newItem(t *testing.T) *Item {
+	t.Helper()
+	it := NewItem(ItemID("rcy.sh/test", 1), workflow.Default)
+	must(t, it, CreateItem{Repo: "rcy.sh/test", Number: 1, Slug: "dark-mode", Title: "Dark mode", Body: "Add it.", Actor: me})
+	return it
+}
+
+func TestIDsAreStable(t *testing.T) {
+	if RepoID("rcy.sh/test") != RepoID("rcy.sh/test") || RepoID("a/b") == RepoID("a/c") {
+		t.Error("RepoID is not a function of the name")
+	}
+	if ItemID("r", 1) != ItemID("r", 1) || ItemID("r", 1) == ItemID("r", 2) || ItemID("r", 1) == ItemID("s", 1) {
+		t.Error("ItemID is not a function of repo and number")
+	}
+}
+
+func TestRepo(t *testing.T) {
+	r := NewRepo(RepoID("rcy.sh/test"))
+	if _, err := do(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "test", Value: "go test ./..."}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("set on unregistered repo: %v, want ErrNotFound", err)
+	}
+	if _, err := do(t, r, RegisterRepo{Name: "rcy.sh/test", Forge: "tangled", URL: "git@tangled.org:rcy.sh/test"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("register without base: %v, want ErrInvalid", err)
+	}
+	reg := RegisterRepo{Name: "rcy.sh/test", Forge: "tangled", URL: "git@tangled.org:rcy.sh/test", Base: "main"}
+	must(t, r, reg)
+	if _, err := do(t, r, reg); !errors.Is(err, ErrExists) {
+		t.Errorf("second register: %v, want ErrExists", err)
+	}
+	must(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "test", Value: "go test ./..."})
+	if r.Test != "go test ./..." || r.Base != "main" {
+		t.Errorf("repo = %+v", r.RepoRegistered)
+	}
+	if _, err := do(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "url", Value: "x"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("set url: %v, want ErrInvalid", err)
+	}
+	if _, err := do(t, r, SetRepoField{Repo: "rcy.sh/test", Key: "base", Value: ""}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("empty base: %v, want ErrInvalid", err)
+	}
+}
+
+func TestCreateItem(t *testing.T) {
+	it := newItem(t)
+	if it.State != "draft" {
+		t.Errorf("new item in %q, want draft", it.State)
+	}
+	if _, err := do(t, it, CreateItem{Repo: "rcy.sh/test", Number: 1, Slug: "x", Title: "X", Actor: me}); !errors.Is(err, ErrExists) {
+		t.Errorf("create twice: %v, want ErrExists", err)
+	}
+	blank := NewItem(ItemID("r", 1), workflow.Default)
+	if _, err := do(t, blank, CreateItem{Repo: "r", Number: 1, Slug: "x", Title: "  ", Actor: me}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("no title: %v, want ErrInvalid", err)
+	}
+	if _, err := do(t, blank, Fire{ID: blank.ID, Event: "start", Actor: me}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("fire on missing item: %v, want ErrNotFound", err)
+	}
+}
+
+// TestWalk moves an item through the whole default workflow, each event
+// fired by the actor that owns the state it leaves.
+func TestWalk(t *testing.T) {
+	it := newItem(t)
+	for _, step := range []struct {
+		event string
+		actor Actor
+		to    string
+	}{
+		{"start", me, "plan"},
+		{"start", engine, "planning"},
+		{"done", engine, "plan-review"},
+		{"revise", me, "plan"},
+		{"start", engine, "planning"},
+		{"done", engine, "plan-review"},
+		{"approve", me, "build"},
+		{"start", engine, "building"},
+		{"blocked", engine, "build-blocked"},
+		{"retry", me, "build"},
+		{"start", engine, "building"},
+		{"done", engine, "build-review"},
+		{"approve", me, "merge"},
+		{"done", engine, "done"},
+	} {
+		from := it.State
+		evs := must(t, it, Fire{ID: it.ID, Event: step.event, Actor: step.actor, ExpectState: from})
+		tr, ok := evs[len(evs)-1].(Transitioned)
+		if !ok || tr.From != from || tr.To != step.to || tr.Actor != step.actor {
+			t.Fatalf("%s --%s--> got %+v, want to %s", from, step.event, evs[len(evs)-1], step.to)
+		}
+		if it.State != step.to {
+			t.Fatalf("after %s: state %s, want %s", step.event, it.State, step.to)
+		}
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine}); !errors.Is(err, ErrBadEvent) {
+		t.Errorf("event out of done: %v, want ErrBadEvent", err)
+	}
+}
+
+func TestFireRules(t *testing.T) {
+	it := newItem(t)
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "approve", Actor: me}); !errors.Is(err, ErrBadEvent) {
+		t.Errorf("approve a draft: %v, want ErrBadEvent", err)
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("engine starts a draft: %v, want ErrNotAllowed", err)
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: Actor{}}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("no actor kind: %v, want ErrNotAllowed", err)
+	}
+	must(t, it, Fire{ID: it.ID, Event: "start", Actor: me})
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: me}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("human claims a plan: %v, want ErrNotAllowed", err)
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine, ExpectState: "draft"}); !errors.Is(err, ErrConflict) {
+		t.Errorf("stale ExpectState: %v, want ErrConflict", err)
+	}
+	if it.State != "plan" {
+		t.Errorf("rejected commands moved the item to %s", it.State)
+	}
+}
+
+func TestFireWithNote(t *testing.T) {
+	it := newItem(t)
+	evs := must(t, it, Fire{ID: it.ID, Event: "start", Actor: me, Note: &Section{Kind: "feedback", Body: "  use css vars \n"}})
+	if len(evs) != 2 {
+		t.Fatalf("got %d events, want section + transition", len(evs))
+	}
+	sec, ok := evs[0].(SectionAppended)
+	if !ok || sec.Heading != "Feedback" || sec.Body != "use css vars" || sec.Actor != me {
+		t.Errorf("section = %+v", evs[0])
+	}
+	if _, ok := evs[1].(Transitioned); !ok {
+		t.Errorf("second event = %T, want Transitioned", evs[1])
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine, Note: &Section{Kind: "note"}}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("empty note: %v, want ErrInvalid", err)
+	}
+	if it.State != "plan" {
+		t.Errorf("a bad note still moved the item to %s", it.State)
+	}
+}
+
+func TestSetItemFieldAndSection(t *testing.T) {
+	it := newItem(t)
+	must(t, it, SetItemField{ID: it.ID, Key: "test", Value: "make test", Actor: me})
+	must(t, it, SetItemField{ID: it.ID, Key: "title", Value: "Dark mode toggle", Actor: me})
+	if it.Test != "make test" || it.Title != "Dark mode toggle" {
+		t.Errorf("fields: test %q, title %q", it.Test, it.Title)
+	}
+	if _, err := do(t, it, SetItemField{ID: it.ID, Key: "state", Value: "done", Actor: me}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("set state as a field: %v, want ErrInvalid", err)
+	}
+	evs := must(t, it, AppendSection{ID: it.ID, Section: Section{Kind: "note", Heading: "Context", Body: "see #3"}, Actor: me})
+	if sec := evs[0].(SectionAppended); sec.Heading != "Context" {
+		t.Errorf("heading = %q, want the one given", sec.Heading)
+	}
+}
+
+// TestStoreRoundTrip records through evoke's SQLite store and handler, so
+// the events survive JSON and come back as the pointer types Apply expects.
+func TestStoreRoundTrip(t *testing.T) {
+	store, err := evoke.NewFileStore(filepath.Join(t.TempDir(), "orange.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	RegisterEvents(store)
+
+	repos := evoke.NewAggregateHandler(store, func(id uuid.UUID) evoke.Aggregate { return NewRepo(id) })
+	items := evoke.NewAggregateHandler(store, func(id uuid.UUID) evoke.Aggregate { return NewItem(id, workflow.Default) })
+
+	if err := repos.Handle(RegisterRepo{Name: "r", Forge: "git", URL: "file:///r", Base: "main"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.Handle(RegisterRepo{Name: "r", Forge: "git", URL: "file:///r", Base: "main"}); !errors.Is(err, ErrExists) {
+		t.Errorf("second register through the store: %v, want ErrExists", err)
+	}
+	id := ItemID("r", 1)
+	for _, cmd := range []evoke.Command{
+		CreateItem{Repo: "r", Number: 1, Slug: "s", Title: "T", Body: "b", Actor: me},
+		Fire{ID: id, Event: "start", Actor: me, Note: &Section{Kind: "note", Body: "go"}},
+		Fire{ID: id, Event: "start", Actor: engine, ExpectState: "plan"},
+	} {
+		if err := items.Handle(cmd); err != nil {
+			t.Fatalf("%T: %v", cmd, err)
+		}
+	}
+	if err := items.Handle(Fire{ID: id, Event: "start", Actor: engine, ExpectState: "plan"}); !errors.Is(err, ErrConflict) {
+		t.Errorf("replayed state is wrong: %v, want ErrConflict", err)
+	}
+
+	recs, err := store.LoadStream(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it := NewItem(id, workflow.Default)
+	for _, rec := range recs {
+		if err := it.Apply(rec.Event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(recs) != 4 || it.State != "planning" || it.Title != "T" {
+		t.Errorf("%d records, state %s, title %q", len(recs), it.State, it.Title)
+	}
+}
