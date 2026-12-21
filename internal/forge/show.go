@@ -75,14 +75,14 @@ func (p *Poller) defineLabels(ctx context.Context, c *tangled.Client, tr tangled
 		return nil
 	}
 	for _, s := range p.svc.Workflow().States {
-		color := "#2563eb"
+		color := "#2563EB"
 		switch {
 		case s.Name == workflow.Final:
-			color = "#16a34a"
+			color = "#16A34A"
 		case s.Name == workflow.Abandoned:
-			color = "#6b7280"
+			color = "#6B7280"
 		case s.Owner == workflow.Human:
-			color = "#dc2626"
+			color = "#DC2626"
 		}
 		if _, err := c.DefineLabel(ctx, tr, labelKey(s.Name), "orange:"+s.Name, color); err != nil {
 			return err

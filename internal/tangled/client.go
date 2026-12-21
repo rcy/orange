@@ -351,7 +351,8 @@ func (c *Client) DefineLabel(ctx context.Context, r Repo, key, name, color strin
 	if err != nil {
 		return StrongRef{}, err
 	}
-	if found && cur.Name == name && cur.Color == color {
+	// Knots store colors uppercased (#2563EB), so compare without case.
+	if found && cur.Name == name && strings.EqualFold(cur.Color, color) {
 		return ref, nil
 	}
 	rec := LabelDefinition{Type: NSIDLabelDefinition, Name: name, Color: color, CreatedAt: now()}

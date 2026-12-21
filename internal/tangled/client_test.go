@@ -254,8 +254,9 @@ func TestDefineExistingLabel(t *testing.T) {
 			"value": map[string]any{"$type": NSIDLabelDefinition, "name": name, "color": "#f97316", "createdAt": "2026-01-01T00:00:00Z"}}
 	}
 	c, r := client(t, srv)
-	// Already defined as asked: nothing written.
-	if _, err := c.DefineLabel(context.Background(), r, "orange-plan", "orange:plan", "#f97316"); err != nil {
+	// Already defined as asked (the knot uppercases colors): nothing
+	// written.
+	if _, err := c.DefineLabel(context.Background(), r, "orange-plan", "orange:plan", "#F97316"); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(f.callsTo("com.atproto.server.getServiceAuth")); n != 0 {
