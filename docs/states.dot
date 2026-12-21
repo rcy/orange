@@ -32,6 +32,7 @@ digraph orange {
   codeBlocked  [label="code-blocked",                           fillcolor="#ffd6d6", penwidth=2];
   codeReview   [label="code-review\nbranch pushed;\nPR on the forge", fillcolor="#ffd6d6", penwidth=2];
   done         [label="done\nmerged on the forge",              fillcolor="#d4edda", style="rounded,filled,dashed"];
+  abandoned    [label="abandoned\n(abandon, from any state\nbut done; cleaned up)", fillcolor="#eeeeee", style="rounded,filled,dashed"];
 
   // my signals
   edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
@@ -41,6 +42,7 @@ digraph orange {
   planReview   -> plan        [label="revise\n(with feedback)"];
   codeBlocked  -> code        [label="retry\n(with answers /\nafter resolving a conflict)"];
   codeReview   -> code        [label="revise\n(with feedback)"];
+  codeReview   -> abandoned   [label="abandon\n(and from every\nother state)", style=dashed];
 
   // the engine's signals
   edge [color="black", fontcolor="black", penwidth=1];

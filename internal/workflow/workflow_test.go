@@ -84,3 +84,23 @@ func TestValidateRejects(t *testing.T) {
 		t.Error("duplicate state: want error")
 	}
 }
+
+func TestAbandon(t *testing.T) {
+	w := Default
+	for _, s := range w.States {
+		to, ok := w.Next(s.Name, "abandon")
+		final := s.Name == Final || s.Name == Abandoned
+		if final && ok {
+			t.Errorf("abandon leaves the final state %s", s.Name)
+		}
+		if !final && (!ok || to != Abandoned) {
+			t.Errorf("abandon from %s = %q, %v; want abandoned", s.Name, to, ok)
+		}
+		if !final && (!w.Allowed(s.Name, "abandon", Human) || w.Allowed(s.Name, "abandon", Engine)) {
+			t.Errorf("abandon from %s should be a person's", s.Name)
+		}
+		if w.IsFinal(s.Name) != final {
+			t.Errorf("IsFinal(%s) = %v", s.Name, !final)
+		}
+	}
+}

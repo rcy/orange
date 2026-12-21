@@ -44,8 +44,12 @@ type Workflow struct {
 	Transitions []Transition
 }
 
-// Final is the state whose items are done.
+// Final is the state whose items are done: their work landed.
 const Final = "done"
+
+// Abandoned is the state of items given up on (the abandon signal, which a
+// person may fire from any state but the final ones).
+const Abandoned = "abandoned"
 
 func edge(from, signal, to string, by ...string) Transition {
 	return Transition{From: from, Signal: signal, To: to, By: by}
@@ -67,6 +71,7 @@ var Default = Workflow{
 		{Name: "code-blocked", Owner: Human, Hint: "answer the questions"},
 		{Name: "code-review", Owner: Human, Hint: "review and merge the branch on the forge"},
 		{Name: Final},
+		{Name: Abandoned},
 	},
 	Transitions: []Transition{
 		edge("draft", "start", "plan"),
@@ -87,6 +92,24 @@ var Default = Workflow{
 		edge("split", "done", Final),
 	},
 }
+
+func init() { Default.Transitions = append(Default.Transitions, abandonEdges(Default)...) }
+
+// abandonEdges are the abandon signal from every state that has a way out
+// (so not done, and not abandoned itself) to Abandoned, fired by a person.
+func abandonEdges(w Workflow) []Transition {
+	var out []Transition
+	for _, s := range w.States {
+		if len(w.Signals(s.Name)) > 0 {
+			out = append(out, edge(s.Name, "abandon", Abandoned, Human))
+		}
+	}
+	return out
+}
+
+// IsFinal reports whether no signal leaves state: an item in it is
+// finished (done or abandoned).
+func (w Workflow) IsFinal(state string) bool { return len(w.Signals(state)) == 0 }
 
 // OwnerKind is who acts on items in a state with owner: Human or Engine,
 // or "" for a final state.

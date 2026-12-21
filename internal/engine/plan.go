@@ -29,6 +29,10 @@ func (e *Engine) plan(it service.Item, repo service.Repo) {
 		return
 	}
 	plan, rn, err := e.runPlanner(it, repo)
+	if e.abandoned(it) {
+		e.log.Printf("%s#%d: abandoned while it was being planned; dropping the result", it.Repo, it.Number)
+		return
+	}
 	if errors.Is(err, errStopped) {
 		e.log.Printf("%s#%d: planning stopped; it will be blocked for a retry when orange starts again", it.Repo, it.Number)
 		return

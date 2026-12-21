@@ -45,6 +45,10 @@ func (e *Engine) code(it service.Item, repo service.Repo) {
 	}
 	wt, branch := e.worktreeFor(it), branchFor(it)
 	summary, rn, err := e.runImplementer(it, repo, wt, branch, test)
+	if e.abandoned(it) {
+		e.log.Printf("%s#%d: abandoned while it was being coded; dropping the result (the branch is cleaned up)", it.Repo, it.Number)
+		return
+	}
 	if errors.Is(err, errStopped) {
 		e.log.Printf("%s#%d: coding stopped; it will be blocked for a retry when orange starts again", it.Repo, it.Number)
 		return

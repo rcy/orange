@@ -379,3 +379,64 @@ func TestNoAccountNoWork(t *testing.T) {
 		t.Errorf("worked without an account: %s, %d runs, agent ran %v", it.State, len(it.Runs), w.fake.Ran())
 	}
 }
+
+// TestAbandonMidRun: abandoned while the agent plans, the result is
+// dropped and what was made for the item is cleaned up.
+func TestAbandonMidRun(t *testing.T) {
+	w := newWorld(t)
+	w.item(t, "Changed my mind")
+	w.fake.Delay("0.5")
+	w.fake.Respond(agenttest.Init(), agenttest.Text("1"), agenttest.Text("2"), agenttest.Result(map[string]any{"plan": "too late"}, 0.1))
+	done := make(chan struct{})
+	go func() { w.eng.Step(context.Background(), false); close(done) }()
+	for w.get(t, 1).State != "planning" {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := w.svc.Fire("app", 1, "abandon", me, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	it := w.get(t, 1)
+	if it.State != "abandoned" || lastSection(it).Kind != "cleanup" {
+		t.Fatalf("state %s, last section %+v", it.State, lastSection(it))
+	}
+	for _, s := range it.Sections {
+		if s.Kind == "plan" {
+			t.Error("the late plan was recorded")
+		}
+	}
+	if _, err := os.Stat(w.eng.worktreeFor(it)); err == nil {
+		t.Error("worktree not removed")
+	}
+	// Cleaned up once.
+	w.eng.Step(context.Background(), false)
+	n := 0
+	for _, s := range w.get(t, 1).Sections {
+		if s.Kind == "cleanup" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("%d cleanup sections", n)
+	}
+}
+
+// TestAbandonInReview: a pushed branch is deleted from the remote too.
+func TestAbandonInReview(t *testing.T) {
+	w := newWorld(t)
+	it := w.coded(t, "Add b")
+	if _, err := w.svc.Fire("app", 1, "abandon", me, "code-review", &domain.Section{Kind: "note", Body: "not needed after all"}); err != nil {
+		t.Fatal(err)
+	}
+	w.eng.Step(context.Background(), false)
+	if s := lastSection(w.get(t, 1)); s.Kind != "cleanup" || !strings.Contains(s.Body, "Deleted `"+it.Branch.Name+"` on the remote") {
+		t.Errorf("cleanup = %+v", s)
+	}
+	if out, _ := exec.Command("git", "--git-dir", w.remote, "branch", "--list", it.Branch.Name).Output(); len(out) != 0 {
+		t.Error("remote branch still there")
+	}
+	// The engine may not abandon.
+	if _, err := w.svc.Fire("app", 1, "abandon", Me, "", nil); err == nil {
+		t.Error("the engine abandoned an item")
+	}
+}

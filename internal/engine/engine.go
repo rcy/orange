@@ -153,6 +153,9 @@ func (e *Engine) Step(ctx context.Context, checkMerges bool) {
 			e.code(it, repo)
 		}
 	}
+	if ctx.Err() == nil {
+		e.cleanupAbandoned(fetched)
+	}
 	if checkMerges && ctx.Err() == nil {
 		e.checkMerges(fetched)
 	}
