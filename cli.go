@@ -312,6 +312,9 @@ func runNew(args []string) {
 	it, err := c.CreateItem(repo, *title, *body, me())
 	check(err)
 	fmt.Printf("created %s#%d %q (%s); 'orange show %d' to see it\n", it.Repo, it.Number, it.Title, it.State, it.Number)
+	if it.Link != nil && it.Link.URL != "" {
+		fmt.Printf("it's an issue on Tangled, assigned to orange: %s\n", it.Link.URL)
+	}
 }
 
 func runStatus(args []string) {

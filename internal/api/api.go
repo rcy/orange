@@ -8,7 +8,8 @@
 //	GET  /items?repo=&state=&waiting=1
 //	                             items, by repo and number
 //	GET  /items/{repo}/{n}       one item (repo may contain slashes)
-//	POST /items                  create a draft: {"repo", "title", "body"?, "actor"?}
+//	POST /items                  create a draft: {"repo", "title", "body"?, "actor"?};
+//	                             on a Tangled repo, it opens an issue for it as orange
 //	POST /fire                   move an item by firing a signal: {"repo", "number", "signal",
 //	                             "expect_state"?, "note"?, "actor"?}
 //	POST /set                    set a field: {"repo", "number"?, "key", "value"}; an
@@ -302,7 +303,7 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		it, err := svc.CreateItem(req.Repo, req.Title, req.Body, actor(req.Actor))
+		it, err := svc.NewItem(r.Context(), req.Repo, req.Title, req.Body, actor(req.Actor))
 		if err != nil {
 			fail(w, err)
 			return

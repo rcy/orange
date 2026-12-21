@@ -4,14 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/bluesky-social/indigo/atproto/atclient"
+	"github.com/bluesky-social/indigo/atproto/syntax"
 	"github.com/google/uuid"
 
 	"orange/internal/domain"
@@ -614,5 +620,82 @@ func TestRefs(t *testing.T) {
 	}
 	if _, err := s.MarkHandled("rcy.sh/test", 9, "at://did:plc:repo/org.tangled.feed.comment/3", me); err != nil || !s.HasRef(it.ID, "at://did:plc:repo/org.tangled.feed.comment/3") {
 		t.Errorf("MarkHandled: %v", err)
+	}
+}
+
+// fakeTangled is a stand-in Tangled for NewItem: it opens issues (or, if
+// timeout, opens them but answers 504) and lists them.
+func fakeTangled(t *testing.T, timeout bool) (*tangled.Client, *[]map[string]any) {
+	var mu sync.Mutex
+	issues := &[]map[string]any{}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		w.Header().Set("Content-Type", "application/json")
+		switch strings.TrimPrefix(r.URL.Path, "/xrpc/") {
+		case "org.tangled.temp.repo.getRepoByName":
+			json.NewEncoder(w).Encode(map[string]any{"uri": "at://did:plc:repo/sh.tangled.repo/self", "knot": srv.URL})
+		case "com.atproto.server.getServiceAuth":
+			json.NewEncoder(w).Encode(map[string]any{"token": "t"})
+		case "com.atproto.repo.createRecord":
+			if body["collection"] != tangled.NSIDTicket {
+				json.NewEncoder(w).Encode(map[string]any{"uri": "at://did:plc:bot/att/1", "cid": "c"})
+				return
+			}
+			rec := body["record"].(map[string]any)
+			uri := "at://did:plc:repo/" + tangled.NSIDTicket + "/" + strconv.Itoa(12+len(*issues))
+			*issues = append(*issues, map[string]any{"uri": uri, "cid": "c", "author": "did:plc:bot", "state": "open", "value": rec})
+			if timeout {
+				w.WriteHeader(http.StatusGatewayTimeout)
+				json.NewEncoder(w).Encode(map[string]any{"error": "GatewayTimeout"})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"uri": uri, "cid": "c"})
+		case "org.tangled.repo.listIssues":
+			json.NewEncoder(w).Encode(map[string]any{"items": *issues})
+		default:
+			json.NewEncoder(w).Encode(map[string]any{})
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := tangled.New(srv.URL)
+	c.Logf = t.Logf
+	pds := atclient.NewAPIClient(srv.URL)
+	did, _ := syntax.ParseDID("did:plc:bot")
+	pds.AccountDID = &did
+	c.UsePDS(pds)
+	return c, issues
+}
+
+func TestNewItemOpensAnIssue(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		s := open(t, t.TempDir())
+		r := remote.Remote{Name: "did:plc:owner/test", Forge: remote.Tangled, URL: bareRemote(t, "main")}
+		addRepo(t, s, r)
+		c, issues := fakeTangled(t, timeout)
+		s.tg.client = c
+		it, err := s.NewItem(context.Background(), r.Name, "Add a README", "Short.", me)
+		if err != nil {
+			t.Fatalf("timeout=%v: %v", timeout, err)
+		}
+		if len(*issues) != 1 {
+			t.Fatalf("timeout=%v: %d issues opened", timeout, len(*issues))
+		}
+		rec := (*issues)[0]["value"].(map[string]any)
+		if it.Number != 12 || it.Link == nil || it.Link.Ref != (*issues)[0]["uri"] ||
+			!reflect.DeepEqual(rec["assignees"], []any{"did:plc:bot"}) || !strings.Contains(rec["body"].(map[string]any)["text"].(string), "Opened by orange for rcy") {
+			t.Errorf("timeout=%v: item %+v, issue %v", timeout, it, rec)
+		}
+		s.Close()
+	}
+	// A plain git repo gets a plain item, and doesn't touch Tangled.
+	s := open(t, t.TempDir())
+	defer s.Close()
+	addRepo(t, s, remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "main")})
+	if it, err := s.NewItem(context.Background(), "app", "Plain", "", me); err != nil || it.Number != 1 || it.Link != nil {
+		t.Errorf("plain item = %+v, %v", it, err)
 	}
 }

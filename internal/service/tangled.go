@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"orange/internal/domain"
+	"orange/internal/remote"
 	"orange/internal/tangled"
 )
 
@@ -112,4 +114,70 @@ func (s *Service) ProbeTangled(ctx context.Context, repo string) ([]tangled.Prob
 	return tangled.Probe(ctx, c, repo, func(st tangled.ProbeStep) {
 		log.Printf("probe %s: %s: ok=%v %s", repo, st.Name, st.OK, st.Detail)
 	}), nil
+}
+
+// NewItem creates a draft in repo. On a Tangled repo the item is an issue
+// there: it opens one as orange's account, assigned to itself, and the
+// item takes its number. If opening it fails or times out, it looks for
+// the issue before giving up (the write may have landed anyway), so a
+// retry never opens two.
+func (s *Service) NewItem(ctx context.Context, repo, title, body string, by domain.Actor) (Item, error) {
+	r, err := s.idx.repo(repo)
+	if err != nil {
+		return Item{}, err
+	}
+	if r.Forge != remote.Tangled {
+		return s.CreateItem(repo, title, body, by)
+	}
+	title, body = strings.TrimSpace(title), strings.TrimSpace(body)
+	c, err := s.Tangled(ctx)
+	if err != nil {
+		return Item{}, err
+	}
+	tr, err := c.Repo(ctx, r.Name)
+	if err != nil {
+		return Item{}, err
+	}
+	if by.ID != "" {
+		body += fmt.Sprintf("\n\n_Opened by orange for %s._", by.ID)
+	}
+	started := time.Now()
+	ref, err := c.CreateIssue(ctx, tr, title, body, []string{c.DID})
+	if err != nil {
+		found, ok := findIssue(ctx, c, tr, title, started.Add(-time.Minute))
+		if !ok {
+			return Item{}, fmt.Errorf("opening the issue on Tangled: %w", err)
+		}
+		log.Printf("%s: opening the issue reported %v, but it was opened (#%d)", repo, err, tangled.Number(found))
+		ref.URI = found
+	}
+	it, err := s.CreateItemAs(repo, title, body, by, ItemOrigin{Number: tangled.Number(ref.URI), Ref: ref.URI})
+	if errors.Is(err, domain.ErrExists) {
+		if it, ok := s.ItemByRef(ref.URI); ok {
+			return it, nil // the poller took it in first
+		}
+	}
+	return it, err
+}
+
+// findIssue looks for an issue orange's account opened with title since
+// since, waiting a little for Tangled's index to show it.
+func findIssue(ctx context.Context, c *tangled.Client, tr tangled.Repo, title string, since time.Time) (string, bool) {
+	for i := 0; i < 5; i++ {
+		ts, err := c.Tickets(ctx, tr, "")
+		if err == nil {
+			for _, t := range ts {
+				created, _ := time.Parse(time.RFC3339Nano, t.Value.CreatedAt)
+				if t.Author == c.DID && tangled.Text(t.Value.Title) == title && !t.Value.IsPull() && created.After(since) {
+					return t.URI, true
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return "", false
+		case <-time.After(3 * time.Second):
+		}
+	}
+	return "", false
 }
