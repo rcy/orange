@@ -31,6 +31,13 @@ func world(f *fake, knot string) {
 			order = append(order, uri)
 			cids[uri]++
 			return 200, map[string]any{"uri": uri, "cid": cid(uri)}
+		case NSIDLabelDefinition:
+			rkey := c.Body["rkey"].(string)
+			if labels[rkey] {
+				return 400, map[string]any{"error": "InvalidRequest", "message": "record exists"}
+			}
+			labels[rkey] = true
+			return 200, map[string]any{"uri": "at://" + repoDID + "/" + coll + "/" + rkey, "cid": "cl"}
 		case NSIDComment:
 			uri := "at://" + repoDID + "/" + NSIDComment + "/c" + strconv.Itoa(len(comments))
 			comments = append(comments, map[string]any{"uri": uri, "cid": "cc", "subject": rec["subject"], "body": rec["body"], "editor": botDID})
@@ -40,9 +47,8 @@ func world(f *fake, knot string) {
 	}
 	f.on["com.atproto.repo.putRecord"] = func(c call) (int, any) {
 		coll, rkey := c.Body["collection"].(string), c.Body["rkey"].(string)
-		if coll == NSIDLabelDefinition {
-			labels[rkey] = true
-			return 200, map[string]any{"uri": "at://" + repoDID + "/" + coll + "/" + rkey, "cid": "cl"}
+		if _, ok := c.Body["swapRecord"].(string); !ok { // as the real knot answers
+			return 400, map[string]any{"error": "InvalidRequest", "message": "swapRecord must be the dag-cbor CID of a record version"}
 		}
 		uri := "at://" + repoDID + "/" + coll + "/" + rkey
 		if c.Body["swapRecord"] != cid(uri) {
@@ -57,6 +63,12 @@ func world(f *fake, knot string) {
 	}
 	f.on["com.atproto.repo.getRecord"] = func(c call) (int, any) {
 		uri := "at://" + repoDID + "/" + c.Query["collection"] + "/" + c.Query["rkey"]
+		if c.Query["collection"] == NSIDLabelDefinition {
+			if !labels[c.Query["rkey"]] {
+				return 400, map[string]any{"error": "RecordNotFound", "message": "no such record"}
+			}
+			return 200, map[string]any{"uri": uri, "cid": "cl", "value": map[string]any{"name": "orange:probe", "color": "#f97316"}}
+		}
 		return 200, map[string]any{"uri": uri, "cid": cid(uri), "value": tickets[uri]}
 	}
 	f.on["org.tangled.repo.listIssues"] = func(c call) (int, any) {
@@ -118,5 +130,28 @@ func TestProbeStops(t *testing.T) {
 	last := steps[len(steps)-1]
 	if len(steps) != 3 || last.OK || !strings.Contains(last.Detail, "not allowed") {
 		t.Errorf("steps = %+v", steps)
+	}
+}
+
+// TestProbeCleansUp: a failure after the issue is open still closes it.
+func TestProbeCleansUp(t *testing.T) {
+	f, srv := newFake(t)
+	world(f, srv.URL)
+	list := f.on["org.tangled.label.listDefinitions"]
+	f.on["org.tangled.label.listDefinitions"] = func(c call) (int, any) {
+		if len(f.callsTo("org.tangled.label.listDefinitions")) > 1 {
+			return 500, map[string]any{"error": "InternalServerError", "message": "index down"}
+		}
+		return list(c)
+	}
+	c, _ := client(t, srv)
+	steps := Probe(context.Background(), c, "did:plc:owner/test", func(ProbeStep) {})
+	last := steps[len(steps)-1]
+	if last.Name != "close the issue (after the failure)" || !last.OK {
+		t.Errorf("steps = %+v", steps)
+	}
+	ts, _ := c.Tickets(context.Background(), Repo{DID: repoDID}, "")
+	if len(ts) != 1 || ts[0].State != "closed" {
+		t.Errorf("issue left %+v", ts)
 	}
 }

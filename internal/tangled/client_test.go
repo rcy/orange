@@ -226,16 +226,49 @@ func TestCreateIssueAndDefineLabel(t *testing.T) {
 		t.Errorf("issue record = %v", rec)
 	}
 
+	// A new label is created, keyed by its key (knots take putRecord only
+	// as an update of a known version).
 	if _, err := c.DefineLabel(context.Background(), r, "orange-plan", "orange:plan", "#f97316"); err != nil {
 		t.Fatal(err)
 	}
-	put := f.callsTo("com.atproto.repo.putRecord")
-	if len(put) != 1 || put[0].Body["rkey"] != "orange-plan" || put[0].Body["collection"] != NSIDLabelDefinition ||
-		put[0].Body["record"].(map[string]any)["name"] != "orange:plan" {
-		t.Errorf("label definition = %+v", put)
+	var def call
+	for _, cr := range f.callsTo("com.atproto.repo.createRecord") {
+		if cr.Body["collection"] == NSIDLabelDefinition {
+			def = cr
+		}
 	}
-	if _, ok := put[0].Body["swapRecord"]; ok {
-		t.Error("defining a label shouldn't swap")
+	if def.Body["rkey"] != "orange-plan" || def.Body["record"].(map[string]any)["name"] != "orange:plan" {
+		t.Errorf("label definition = %+v", def.Body)
+	}
+	if n := len(f.callsTo("com.atproto.repo.putRecord")); n != 0 {
+		t.Errorf("%d putRecords for a new label", n)
+	}
+}
+
+func TestDefineExistingLabel(t *testing.T) {
+	f, srv := newFake(t)
+	f.writes()
+	name := "orange:plan"
+	f.on["com.atproto.repo.getRecord"] = func(c call) (int, any) {
+		return 200, map[string]any{"uri": "at://" + repoDID + "/" + NSIDLabelDefinition + "/orange-plan", "cid": "cid-def",
+			"value": map[string]any{"$type": NSIDLabelDefinition, "name": name, "color": "#f97316", "createdAt": "2026-01-01T00:00:00Z"}}
+	}
+	c, r := client(t, srv)
+	// Already defined as asked: nothing written.
+	if _, err := c.DefineLabel(context.Background(), r, "orange-plan", "orange:plan", "#f97316"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.callsTo("com.atproto.server.getServiceAuth")); n != 0 {
+		t.Errorf("%d writes for an unchanged label", n)
+	}
+	// Defined differently: updated, swapping on the version read.
+	if _, err := c.DefineLabel(context.Background(), r, "orange-plan", "orange:plan", "#000000"); err != nil {
+		t.Fatal(err)
+	}
+	put := f.callsTo("com.atproto.repo.putRecord")
+	if len(put) != 1 || put[0].Body["swapRecord"] != "cid-def" || put[0].Body["record"].(map[string]any)["color"] != "#000000" ||
+		put[0].Body["record"].(map[string]any)["createdAt"] != "2026-01-01T00:00:00Z" {
+		t.Errorf("update = %+v", put)
 	}
 }
 

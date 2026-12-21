@@ -230,12 +230,54 @@ func (c *Client) CreateIssue(ctx context.Context, r Repo, title, body string, as
 	return c.create(ctx, r, NSIDTicket, "", rec)
 }
 
-// DefineLabel defines (or redefines) the label key in a repo, named name
-// (e.g. key "orange-plan", name "orange:plan"). It is keyed by key, so
-// defining it again only updates it.
+// DefineLabel defines the label key in a repo, named name (e.g. key
+// "orange-plan", name "orange:plan"). It is keyed by key: if it's already
+// defined as asked, nothing is written; if it's defined differently, it's
+// updated. (Knots take putRecord only as an update of a known version, so
+// a new label is created, and a changed one swapped on the CID read.)
 func (c *Client) DefineLabel(ctx context.Context, r Repo, key, name, color string) (StrongRef, error) {
+	var cur LabelDefinition
+	ref, found, err := c.getRecord(ctx, r, NSIDLabelDefinition, key, &cur)
+	if err != nil {
+		return StrongRef{}, err
+	}
+	if found && cur.Name == name && cur.Color == color {
+		return ref, nil
+	}
 	rec := LabelDefinition{Type: NSIDLabelDefinition, Name: name, Color: color, CreatedAt: now()}
-	return c.put(ctx, r, NSIDLabelDefinition, key, rec, "")
+	if !found {
+		return c.create(ctx, r, NSIDLabelDefinition, key, rec)
+	}
+	if cur.CreatedAt != "" {
+		rec.CreatedAt = cur.CreatedAt
+	}
+	return c.put(ctx, r, NSIDLabelDefinition, key, rec, ref.CID)
+}
+
+// getRecord reads a record from the repo's knot into out; found is false
+// if there is no such record.
+func (c *Client) getRecord(ctx context.Context, r Repo, collection, rkey string, out any) (StrongRef, bool, error) {
+	var resp struct {
+		URI   string          `json:"uri"`
+		CID   string          `json:"cid"`
+		Value json.RawMessage `json:"value"`
+	}
+	err := c.call("knot", "com.atproto.repo.getRecord ("+collection+")", false, func() error {
+		return c.knot(r, "").Get(ctx, "com.atproto.repo.getRecord", map[string]any{
+			"repo": r.DID, "collection": collection, "rkey": rkey,
+		}, &resp)
+	})
+	var ae *atclient.APIError
+	if errors.As(err, &ae) && (ae.Name == "RecordNotFound" || ae.StatusCode == http.StatusNotFound) {
+		return StrongRef{}, false, nil
+	}
+	if err != nil {
+		return StrongRef{}, false, err
+	}
+	if len(resp.Value) == 0 || string(resp.Value) == "null" {
+		return StrongRef{}, false, nil
+	}
+	return StrongRef{URI: resp.URI, CID: resp.CID}, true, json.Unmarshal(resp.Value, out)
 }
 
 // SetLabels changes a ticket's labels: it keeps those keep says to, and

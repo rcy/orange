@@ -22,10 +22,10 @@ const ProbeLabel = "orange-probe"
 // Probe checks, on a real repo, every read and write orange relies on, as
 // c's account: it opens an issue assigned to the account, comments on it,
 // defines a label and adds and removes it, and closes the issue, reading
-// each change back through bobbin. It stops at the first failure. step is
-// called as each step finishes.
-func Probe(ctx context.Context, c *Client, repo string, step func(ProbeStep)) []ProbeStep {
-	var steps []ProbeStep
+// each change back through bobbin. It stops at the first failure, closing
+// the issue if it got as far as opening one. step is called as each step
+// finishes.
+func Probe(ctx context.Context, c *Client, repo string, step func(ProbeStep)) (steps []ProbeStep) {
 	do := func(name string, f func() (string, error), seen func() (bool, error)) bool {
 		start := time.Now()
 		detail, err := f()
@@ -89,6 +89,21 @@ func Probe(ctx context.Context, c *Client, repo string, step func(ProbeStep)) []
 		return steps
 	}
 
+	// From here on, whatever fails, close the issue the probe opened.
+	closed := false
+	defer func() {
+		if closed {
+			return
+		}
+		ref, err := c.SetTicketState(ctx, r, issue.URI, "closed")
+		s := ProbeStep{Name: "close the issue (after the failure)", OK: err == nil, Detail: ref.CID}
+		if err != nil {
+			s.Detail = err.Error()
+		}
+		steps = append(steps, s)
+		step(s)
+	}()
+
 	var cm StrongRef
 	if !do("comment on it", func() (string, error) {
 		var err error
@@ -149,13 +164,13 @@ func Probe(ctx context.Context, c *Client, repo string, step func(ProbeStep)) []
 		return steps
 	}
 
-	do("close the issue", func() (string, error) {
+	closed = do("close the issue", func() (string, error) {
 		ref, err := c.SetTicketState(ctx, r, issue.URI, "closed")
 		return ref.CID, err
 	}, func() (bool, error) {
 		t, ok, err := ticket()
 		return ok && t.State == "closed", err
-	})
+	}) || true // a failed close isn't retried
 	return steps
 }
 
