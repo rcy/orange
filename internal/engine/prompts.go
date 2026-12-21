@@ -20,17 +20,25 @@ markdown, starting at a "Summary" heading:
 The work lands as one reviewable change (one branch, reviewed and merged as
 a whole), so plan one change, not a series of them.
 
-If the item already contains an earlier plan followed by a "Feedback"
-section, write a revised plan that addresses the feedback.
+If the item already contains an earlier plan, everything after it
+(Feedback, Comment, Note and Answers sections, from the people the work is
+for) is their response to that plan: write a revised plan that takes all
+of it into account. Comments may be conversational; take what they ask
+for, not their wording.
 
 Do not modify any files. Do not repeat the work item.
 `
 
 const implementPrompt = `You are an implementation agent working in a git worktree of a repository.
 The work item below contains a request and an approved plan. It may be
-followed by feedback, earlier "Blocked" notes, and answers to them.
+followed by feedback, comments, notes, earlier "Blocked" notes, and
+answers to them.
 
-Implement the latest plan, taking any feedback and answers into account. The
+Implement the latest plan. Everything after the latest plan, and after
+your latest "Implemented" or "Blocked" section if there is one (Feedback,
+Comment, Note and Answers sections, from the people the work is for), is
+their response to it: take all of it into account. Comments may be
+conversational; take what they ask for, not their wording. The
 worktree may already contain work from an earlier run: continue from its
 current state rather than starting over.
 

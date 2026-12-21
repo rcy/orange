@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,10 +20,13 @@ import (
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
 
+	"orange/internal/domain"
 	"orange/internal/remote"
 	"orange/internal/service"
 	"orange/internal/tangled"
 )
+
+var me = domain.Actor{Kind: domain.KindHuman, ID: "rcy", Source: "cli"}
 
 const (
 	repoDID  = "did:plc:repo"
@@ -38,7 +43,37 @@ type tangledWorld struct {
 	mu       sync.Mutex
 	tickets  []map[string]any
 	comments []map[string]any
+	labels   map[string]string // defined labels: key -> name
 	n        int
+}
+
+// ticket returns the ticket with uri (under w.mu).
+func (w *tangledWorld) ticket(uri string) map[string]any {
+	for _, t := range w.tickets {
+		if t["uri"] == uri {
+			return t
+		}
+	}
+	return nil
+}
+
+// labelsOf returns the label keys on issue n.
+func (w *tangledWorld) labelsOf(n int) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	t := w.ticket("at://" + repoDID + "/" + tangled.NSIDTicket + "/" + strconv.Itoa(n))
+	ls, _ := t["value"].(map[string]any)["tangledLabels"].([]any)
+	for _, l := range ls {
+		out = append(out, l.(map[string]any)["key"].(string))
+	}
+	return out
+}
+
+func (w *tangledWorld) stateOf(n int) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.ticket("at://" + repoDID + "/" + tangled.NSIDTicket + "/" + strconv.Itoa(n))["state"].(string)
 }
 
 func (w *tangledWorld) issue(n int, title, state string, assignees ...string) string {
@@ -50,6 +85,7 @@ func (w *tangledWorld) issue(n int, title, state string, assignees ...string) st
 			t["state"] = state
 			t["cid"] = "cid-" + state + strings.Join(assignees, ",")
 			t["value"].(map[string]any)["assignees"] = assignees
+			t["value"].(map[string]any)["state"] = state
 			return uri
 		}
 	}
@@ -107,9 +143,39 @@ func (w *tangledWorld) serve(t *testing.T) *httptest.Server {
 			reply = map[string]any{"items": items}
 		case "com.atproto.server.getServiceAuth":
 			reply = map[string]any{"token": "t"}
+		case "com.atproto.repo.getRecord":
+			uri := "at://" + repoDID + "/" + q.Get("collection") + "/" + q.Get("rkey")
+			if q.Get("collection") == tangled.NSIDLabelDefinition {
+				if name, ok := w.labels[q.Get("rkey")]; ok {
+					reply = map[string]any{"uri": uri, "cid": "cl", "value": map[string]any{"name": name}}
+				} else {
+					w.mu.Unlock()
+					rw.Header().Set("Content-Type", "application/json")
+					rw.WriteHeader(400)
+					json.NewEncoder(rw).Encode(map[string]any{"error": "RecordNotFound"})
+					return
+				}
+			} else if t := w.ticket(uri); t != nil {
+				reply = map[string]any{"uri": uri, "cid": t["cid"], "value": t["value"]}
+			}
+		case "com.atproto.repo.putRecord":
+			uri := "at://" + repoDID + "/" + body["collection"].(string) + "/" + body["rkey"].(string)
+			if t := w.ticket(uri); t != nil && body["swapRecord"] == t["cid"] {
+				v := body["record"].(map[string]any)
+				t["value"], t["state"] = v, v["state"]
+				w.n++
+				t["cid"] = "cid-" + strconv.Itoa(w.n)
+				reply = map[string]any{"uri": uri, "cid": t["cid"]}
+			}
 		case "com.atproto.repo.createRecord":
 			rec := body["record"].(map[string]any)
-			if body["collection"] == tangled.NSIDComment {
+			if body["collection"] == tangled.NSIDLabelDefinition {
+				if w.labels == nil {
+					w.labels = map[string]string{}
+				}
+				w.labels[body["rkey"].(string)] = rec["name"].(string)
+				reply = map[string]any{"uri": "at://" + repoDID + "/x/" + body["rkey"].(string), "cid": "cl"}
+			} else if body["collection"] == tangled.NSIDComment {
 				w.n++
 				uri := "at://" + repoDID + "/" + tangled.NSIDComment + "/c" + strconv.Itoa(w.n)
 				w.comments = append(w.comments, map[string]any{"uri": uri, "cid": "cc", "subject": rec["subject"], "replyTo": rec["replyTo"], "editor": botDID, "body": rec["body"]})
@@ -328,5 +394,121 @@ func TestParseFire(t *testing.T) {
 		if s != want[0] || n != want[1] || strconv.FormatBool(ok) != want[2] {
 			t.Errorf("ParseFire(%q) = %q, %q, %v; want %v", in, s, n, ok, want)
 		}
+	}
+}
+
+func (w *tangledWorld) botPosts() []string {
+	var out []string
+	for _, c := range w.botReplies() {
+		out = append(out, c["body"].(map[string]any)["text"].(string))
+	}
+	return out
+}
+
+var engineActor = domain.Actor{Kind: domain.KindEngine, ID: "orange", Source: "engine"}
+
+func TestLabelsFollowTheState(t *testing.T) {
+	f := setup(t)
+	issue := f.tw.issue(5, "Add a README", "open", botDID)
+	f.tw.mu.Lock()
+	f.tw.ticket(issue)["value"].(map[string]any)["tangledLabels"] = []any{map[string]any{"key": "bug"}, map[string]any{"key": "orange-plan"}}
+	f.tw.mu.Unlock()
+	f.p.Step(context.Background())
+	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"bug", "orange-draft"}) {
+		t.Errorf("labels = %v", got)
+	}
+	f.tw.mu.Lock()
+	n := len(f.tw.labels)
+	name := f.tw.labels["orange-code-review"]
+	f.tw.mu.Unlock()
+	if n != len(f.svc.Workflow().States) || name != "orange:code-review" {
+		t.Errorf("%d labels defined; orange-code-review is %q", n, name)
+	}
+	f.tw.comment(issue, ownerDID, "/fire start")
+	f.p.Step(context.Background())
+	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"bug", "orange-plan"}) {
+		t.Errorf("labels after start = %v", got)
+	}
+}
+
+func TestPostsOnce(t *testing.T) {
+	f := setup(t)
+	issue := f.tw.issue(5, "Add a README", "open", botDID)
+	f.tw.comment(issue, ownerDID, "Mind the tone.")
+	f.tw.comment(issue, ownerDID, "/fire start")
+	f.p.Step(context.Background())
+	// The engine plans it.
+	f.svc.Fire(repoName, 5, "start", engineActor, "plan", nil)
+	f.svc.Fire(repoName, 5, "done", engineActor, "planning", &domain.Section{Kind: "plan", Heading: "Plan", Body: "## Summary\n\nAdd README.md."})
+	f.p.Step(context.Background())
+	f.p.Step(context.Background())
+	posts := f.tw.botPosts()
+	if len(posts) != 2 || !strings.HasPrefix(posts[0], "### Plan") && !strings.HasPrefix(posts[1], "### Plan") {
+		t.Fatalf("posts = %q", posts)
+	}
+	all := strings.Join(posts, "\n---\n")
+	for _, want := range []string{"orange is planning this.", "Add README.md.", "`/fire approve`", "<!-- orange:"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("posts lack %q:\n%s", want, all)
+		}
+	}
+	if strings.Contains(all, "Mind the tone") {
+		t.Error("a comment from Tangled was said back")
+	}
+
+	// Blocked, posted; and a post already made (orange stopped before
+	// recording it) isn't made again.
+	f.svc.Fire(repoName, 5, "approve", me, "plan-review", nil)
+	f.svc.Fire(repoName, 5, "start", engineActor, "code", nil)
+	it, _ := f.svc.Fire(repoName, 5, "blocked", engineActor, "coding", &domain.Section{Kind: "blocked", Heading: "Blocked", Body: "Questions:\n\n- Which license?"})
+	key := fmt.Sprintf("section-%d", len(it.Sections)-1)
+	f.tw.mu.Lock()
+	f.tw.n++
+	f.tw.comments = append(f.tw.comments, map[string]any{"uri": "at://x/early", "cid": "c", "subject": map[string]any{"uri": issue},
+		"editor": botDID, "body": map[string]any{"text": "### Blocked …\n\n" + marker(key)}})
+	f.tw.mu.Unlock()
+	f.p.Step(context.Background())
+	blocked := 0
+	for _, p := range f.tw.botPosts() {
+		if strings.Contains(p, marker(key)) {
+			blocked++
+		}
+	}
+	if blocked != 1 {
+		t.Errorf("the blocked note was posted %d times", blocked)
+	}
+	if !strings.Contains(strings.Join(f.tw.botPosts(), "\n"), "orange is coding this.") {
+		t.Error("no coding notice")
+	}
+}
+
+func TestFinishedIssues(t *testing.T) {
+	f := setup(t)
+	f.tw.issue(5, "Lands", "open", botDID)
+	f.tw.issue(6, "Dropped", "open", botDID)
+	f.p.Step(context.Background())
+	// #5 lands; #6 is abandoned from orange's CLI (not from Tangled).
+	for _, s := range []struct {
+		sig string
+		by  domain.Actor
+	}{{"start", me}, {"start", engineActor}, {"done", engineActor}, {"approve", me}, {"start", engineActor}, {"done", engineActor}, {"merged", engineActor}} {
+		if _, err := f.svc.Fire(repoName, 5, s.sig, s.by, "", nil); err != nil {
+			t.Fatalf("%s: %v", s.sig, err)
+		}
+	}
+	f.svc.Fire(repoName, 6, "abandon", domain.Actor{Kind: domain.KindHuman, ID: "rcy", Source: "cli"}, "", nil)
+	f.p.Step(context.Background())
+	if f.tw.stateOf(5) != "completed" || f.tw.stateOf(6) != "closed" {
+		t.Errorf("issues: #5 %s, #6 %s", f.tw.stateOf(5), f.tw.stateOf(6))
+	}
+	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"orange-done"}) {
+		t.Errorf("#5 labels = %v", got)
+	}
+	if got := f.tw.labelsOf(6); !reflect.DeepEqual(got, []string{"orange-abandoned"}) {
+		t.Errorf("#6 labels = %v", got)
+	}
+	// Closing it didn't count as abandoning it again.
+	if it := f.item(t, 6); len(it.History) != 1 {
+		t.Errorf("#6 history = %+v", it.History)
 	}
 }

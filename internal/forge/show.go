@@ -1,0 +1,211 @@
+package forge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"orange/internal/domain"
+	"orange/internal/service"
+	"orange/internal/tangled"
+	"orange/internal/workflow"
+)
+
+// show makes an item's issue show where the item is: the issue carries
+// the orange:<state> label for its state (and no other orange label),
+// orange's posts (its plan, questions, work, and the merge) are comments
+// on it, each posted once, and once the item is finished the issue is
+// too: completed when the work landed, closed when it was abandoned in
+// orange (an item abandoned from Tangled leaves its issue as people left
+// it).
+// It's a reconciliation, done on every poll, so anything that failed is
+// tried again the next time.
+func (p *Poller) show(ctx context.Context, c *tangled.Client, r service.Repo, tr tangled.Repo, it service.Item, t tangled.TicketView) {
+	cur, err := p.svc.Item(r.Name, it.Number) // after anything this poll did
+	if err != nil {
+		return
+	}
+	if err := p.defineLabels(ctx, c, tr); err != nil {
+		p.Log.Printf("%s: defining orange's labels: %v", r.Name, err)
+		return
+	}
+	if err := p.label(ctx, c, tr, cur, t); err != nil {
+		p.Log.Printf("%s#%d: labelling the issue: %v", r.Name, cur.Number, err)
+	}
+	if err := p.post(ctx, c, r, tr, cur, t); err != nil {
+		p.Log.Printf("%s#%d: posting to the issue: %v", r.Name, cur.Number, err)
+		return // finish the issue only once everything is posted
+	}
+	if t.State == "open" {
+		state := ""
+		switch cur.State {
+		case workflow.Final:
+			state = "completed"
+		case workflow.Abandoned:
+			// Only if it was given up on in orange: if it was given up on
+			// on Tangled (closed, or orange unassigned), that's for people
+			// there to settle.
+			if !hasSignalFrom(cur, "abandon", "tangled") {
+				state = "closed"
+			}
+		}
+		if state != "" {
+			if _, err := c.SetTicketState(ctx, tr, t.URI, state); err != nil {
+				p.Log.Printf("%s#%d: marking the issue %s: %v", r.Name, cur.Number, state, err)
+			} else {
+				p.Log.Printf("%s#%d: marked the issue %s", r.Name, cur.Number, state)
+			}
+		}
+	}
+}
+
+// labelKey is the label orange shows for state.
+func labelKey(state string) string { return "orange-" + state }
+
+func isOrangeLabel(key string) bool { return strings.HasPrefix(key, "orange-") }
+
+// defineLabels defines an orange:<state> label for every state in the
+// repo, once per run of orange (defining is idempotent, so a restart
+// just checks them again). Colors say who acts next: red you, blue
+// orange, green done, gray abandoned.
+func (p *Poller) defineLabels(ctx context.Context, c *tangled.Client, tr tangled.Repo) error {
+	if p.defined[tr.DID] {
+		return nil
+	}
+	for _, s := range p.svc.Workflow().States {
+		color := "#2563eb"
+		switch {
+		case s.Name == workflow.Final:
+			color = "#16a34a"
+		case s.Name == workflow.Abandoned:
+			color = "#6b7280"
+		case s.Owner == workflow.Human:
+			color = "#dc2626"
+		}
+		if _, err := c.DefineLabel(ctx, tr, labelKey(s.Name), "orange:"+s.Name, color); err != nil {
+			return err
+		}
+	}
+	p.defined[tr.DID] = true
+	return nil
+}
+
+// label gives the issue exactly one orange label, its item's state's,
+// leaving everyone else's labels alone.
+func (p *Poller) label(ctx context.Context, c *tangled.Client, tr tangled.Repo, it service.Item, t tangled.TicketView) error {
+	want := labelKey(it.State)
+	var have []string
+	for _, l := range t.Value.Labels {
+		if isOrangeLabel(l.Key) {
+			have = append(have, l.Key)
+		}
+	}
+	if len(have) == 1 && have[0] == want {
+		return nil
+	}
+	_, err := c.SetLabels(ctx, tr, t.URI, func(k string) bool { return !isOrangeLabel(k) }, []string{want})
+	return err
+}
+
+// A post is something orange says on an item's issue, once: Key names it
+// for good (a section's place, or a move's sequence number).
+type post struct {
+	Key  string
+	Text string
+}
+
+// posts are what orange says on the issue about an item: its plan,
+// blocked notes, the implemented summary and the merge, and short notices
+// when it starts planning or coding. Nothing that came from Tangled is
+// said back.
+func posts(it service.Item) []post {
+	var out []post
+	for i, s := range it.Sections {
+		if s.Actor.Source == "tangled" {
+			continue
+		}
+		key := fmt.Sprintf("section-%d", i)
+		switch s.Kind {
+		case "plan":
+			out = append(out, post{key, "### Plan\n\n" + s.Body + "\n\n`/fire approve` to have orange code it, or `/fire revise <feedback>` for another plan."})
+		case "blocked":
+			next := "`/fire retry` when it's sorted out."
+			if it.State == "code-blocked" || strings.Contains(s.Body, "Questions:") {
+				next = "Answer with `/fire retry <answers>`."
+			}
+			out = append(out, post{key, "### " + s.Heading + "\n\n" + s.Body + "\n\n" + next})
+		case "implemented":
+			out = append(out, post{key, "### Implemented\n\n" + s.Body + "\n\n`/fire revise <feedback>` for changes, or merge the branch."})
+		case "merged":
+			out = append(out, post{key, "### Merged\n\n" + s.Body})
+		}
+	}
+	for _, h := range it.History {
+		if h.Actor.Kind != domain.KindEngine {
+			continue
+		}
+		key := fmt.Sprintf("move-%d", h.Seq)
+		switch h.To {
+		case "planning":
+			out = append(out, post{key, "orange is planning this."})
+		case "coding":
+			out = append(out, post{key, "orange is coding this."})
+		}
+	}
+	return out
+}
+
+// marker is hidden in each post, so orange can tell a post it made from
+// one it didn't (if it stopped after posting, before recording it).
+func marker(key string) string { return "<!-- orange:" + key + " -->" }
+
+// post says on the issue whatever about the item hasn't been said: each
+// post is recorded on the item when said (as a handled ref), and before
+// posting orange looks for its own earlier post of it.
+func (p *Poller) post(ctx context.Context, c *tangled.Client, r service.Repo, tr tangled.Repo, it service.Item, t tangled.TicketView) error {
+	var pending []post
+	for _, ps := range posts(it) {
+		if !p.svc.HasRef(it.ID, "post:"+ps.Key) {
+			pending = append(pending, ps)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	existing, err := c.Comments(ctx, t.URI)
+	if err != nil {
+		return err
+	}
+	said := func(key string) bool {
+		for _, cm := range existing {
+			if cm.Editor == c.DID && strings.Contains(cm.Body.Text, marker(key)) {
+				return true
+			}
+		}
+		return false
+	}
+	me := domain.Actor{Kind: domain.KindEngine, ID: "orange", Source: "tangled"}
+	for _, ps := range pending {
+		if !said(ps.Key) {
+			if _, err := c.Comment(ctx, tr, t.Ref(), nil, ps.Text+"\n\n"+marker(ps.Key)); err != nil {
+				return err
+			}
+		}
+		if _, err := p.svc.MarkHandled(r.Name, it.Number, "post:"+ps.Key, me); err != nil && !errors.Is(err, domain.ErrExists) {
+			return err
+		}
+	}
+	return nil
+}
+
+// hasSignalFrom reports whether signal was last fired on the item from
+// source.
+func hasSignalFrom(it service.Item, signal, source string) bool {
+	for i := len(it.History) - 1; i >= 0; i-- {
+		if it.History[i].Signal == signal {
+			return it.History[i].Actor.Source == source
+		}
+	}
+	return false
+}

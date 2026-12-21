@@ -4,7 +4,9 @@
 // account becomes an item (numbered like the issue), comments from the
 // repo's owner and collaborators become notes on it, `/fire <signal>
 // [text]` moves it, and closing the issue or unassigning orange abandons
-// it.
+// it. The other way, the issue shows the item (show.go): an orange:<state>
+// label, orange's plan, questions and work as comments, and the issue
+// completed or closed when the item is finished.
 //
 // Everything taken in carries its source (the issue's or comment's
 // at-uri) as a ref, and an item refuses a ref it has seen, so polling the
@@ -37,9 +39,10 @@ type Poller struct {
 	// Client is the signed-in Tangled client (default: the service's).
 	Client func(ctx context.Context) (*tangled.Client, error)
 
-	repos  map[string]tangled.Repo // by name, looked up once
-	idle   string                  // why it last did nothing, logged once
-	warned map[string]bool         // things logged once
+	repos   map[string]tangled.Repo // by name, looked up once
+	defined map[string]bool         // repos whose orange labels are defined
+	idle    string                  // why it last did nothing, logged once
+	warned  map[string]bool         // things logged once
 }
 
 // New returns a poller for svc's repos.
@@ -48,7 +51,7 @@ func New(svc *service.Service, interval time.Duration) *Poller {
 		interval = 15 * time.Second
 	}
 	return &Poller{svc: svc, Interval: interval, Log: log.Default(), Client: svc.Tangled,
-		repos: map[string]tangled.Repo{}, warned: map[string]bool{}}
+		repos: map[string]tangled.Repo{}, defined: map[string]bool{}, warned: map[string]bool{}}
 }
 
 // Run polls until ctx is done.
@@ -148,18 +151,19 @@ func (p *Poller) syncRepo(ctx context.Context, c *tangled.Client, r service.Repo
 			}
 		case !linked:
 			continue // not orange's
-		case p.svc.Workflow().IsFinal(it.State):
-			if mine && it.State == workflow.Abandoned {
-				p.once("reassigned "+t.URI, "%s: issue #%d is assigned to orange again, but its item was abandoned; open a new issue to start again", r.Name, t.Number())
-			}
-			continue
-		case !mine:
+		}
+		final := p.svc.Workflow().IsFinal(it.State)
+		switch {
+		case final && mine && it.State == workflow.Abandoned && hasSignalFrom(it, "abandon", "tangled"):
+			p.once("reassigned "+t.URI, "%s: issue #%d is assigned to orange again, but its item was abandoned; open a new issue to start again", r.Name, t.Number())
+		case !final && !mine:
 			p.abandon(ctx, c, r, it, t)
-			continue
+		case !final:
+			if err := p.comments(ctx, c, r, tr, allowed, it, t); err != nil {
+				p.Log.Printf("%s#%d: reading comments: %v", r.Name, it.Number, err)
+			}
 		}
-		if err := p.comments(ctx, c, r, tr, allowed, it, t); err != nil {
-			p.Log.Printf("%s#%d: reading comments: %v", r.Name, it.Number, err)
-		}
+		p.show(ctx, c, r, tr, it, t)
 	}
 	return nil
 }
