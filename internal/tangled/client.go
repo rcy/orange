@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -397,15 +398,16 @@ func (c *Client) SubmitPatch(ctx context.Context, r Repo, pull, base, head, bran
 
 // Patch is one round of a pull request.
 type Patch struct {
-	URI    string
-	Ticket string // the pull request's record key
-	Base   string
-	Head   string
-	Branch string
+	URI       string
+	CreatedAt string
+	Ticket    string // the pull request's record key
+	Base      string
+	Head      string
+	Branch    string
 }
 
 // Patches lists the rounds of the pull request pull (its at-uri), read
-// from the repo's knot, in no particular order.
+// from the repo's knot, in order (the first round first).
 func (c *Client) Patches(ctx context.Context, r Repo, pull string) ([]Patch, error) {
 	u, err := syntax.ParseATURI(pull)
 	if err != nil {
@@ -423,10 +425,11 @@ func (c *Client) Patches(ctx context.Context, r Repo, pull string) ([]Patch, err
 			Records []struct {
 				URI   string `json:"uri"`
 				Value struct {
-					Ticket string `json:"ticket"`
-					Base   oid    `json:"base"`
-					Head   oid    `json:"head"`
-					Source struct {
+					CreatedAt string `json:"createdAt"`
+					Ticket    string `json:"ticket"`
+					Base      oid    `json:"base"`
+					Head      oid    `json:"head"`
+					Source    struct {
 						Branch string `json:"branch"`
 					} `json:"source"`
 				} `json:"value"`
@@ -444,10 +447,11 @@ func (c *Client) Patches(ctx context.Context, r Repo, pull string) ([]Patch, err
 		}
 		for _, rec := range page.Records {
 			if rec.Value.Ticket == rkey {
-				out = append(out, Patch{URI: rec.URI, Ticket: rkey, Base: rec.Value.Base.OID, Head: rec.Value.Head.OID, Branch: rec.Value.Source.Branch})
+				out = append(out, Patch{URI: rec.URI, CreatedAt: rec.Value.CreatedAt, Ticket: rkey, Base: rec.Value.Base.OID, Head: rec.Value.Head.OID, Branch: rec.Value.Source.Branch})
 			}
 		}
 		if page.Cursor == "" || page.Cursor == cursor || len(page.Records) == 0 {
+			sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
 			return out, nil
 		}
 		cursor = page.Cursor

@@ -122,7 +122,7 @@ func pullBody(it service.Item) string {
 			break
 		}
 	}
-	fmt.Fprintf(&b, "For #%d. Merge it to finish; `/revise <feedback>` here or on the issue for changes.", it.Number)
+	fmt.Fprintf(&b, "For #%d. Merge it to finish; for changes, comment (on lines too), then `/revise` here or on the issue.", it.Number)
 	return b.String()
 }
 

@@ -157,7 +157,7 @@ func posts(it service.Item) []post {
 		}
 	}
 	if it.Pull != nil {
-		out = append(out, post{"pull", fmt.Sprintf("Pull request #%d is up for review. Merge it to finish, or `/revise <feedback>` (here or on the pull request) for changes.", tangled.Number(it.Pull.Ref)), it.Pull.Seq})
+		out = append(out, post{"pull", fmt.Sprintf("Pull request #%d is up for review. Merge it to finish; for changes, comment (on its lines too), then `/revise` (here or on the pull request).", tangled.Number(it.Pull.Ref)), it.Pull.Seq})
 	}
 	for _, h := range it.History {
 		if h.Actor.Kind != domain.KindEngine {

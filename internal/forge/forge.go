@@ -298,7 +298,11 @@ func (p *Poller) comments(ctx context.Context, c *tangled.Client, r service.Repo
 		by := p.person(ctx, c, cm.Editor)
 		text := strings.TrimSpace(cm.Body.Text)
 		signal, note, isCommand := ParseCommand(text, p.svc.Workflow().IsSignal)
+		if isCommand && note != "" {
+			note = p.quoteLines(ctx, c, r, tr, it, note)
+		}
 		if !isCommand {
+			text = p.quoteLines(ctx, c, r, tr, it, text)
 			_, err := p.svc.AppendSectionRef(r.Name, it.Number, domain.Section{Kind: "comment", Heading: "Comment from @" + by.ID, Body: text}, by, cm.URI)
 			if err != nil && !errors.Is(err, domain.ErrExists) {
 				p.Log.Printf("%s#%d: taking in a comment: %v", r.Name, it.Number, err)
