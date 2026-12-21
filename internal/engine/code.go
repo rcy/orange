@@ -31,6 +31,15 @@ func (b *blocked) Error() string { return b.heading }
 // goes wrong, the work so far is committed (wip) and pushed where possible,
 // and the item goes to code-blocked with a note.
 func (e *Engine) code(it service.Item, repo service.Repo) {
+	if steps := service.LatestSplit(it.Sections); len(steps) > 0 {
+		// An approved split: no code here; its steps are done one at a time.
+		if _, err := e.svc.Fire(it.Repo, it.Number, "split", e.actor, "code", nil); err != nil {
+			e.log.Printf("%s#%d: starting the split: %v", it.Repo, it.Number, err)
+			return
+		}
+		e.log.Printf("%s#%d: split approved; doing its %d steps one at a time", it.Repo, it.Number, len(steps))
+		return
+	}
 	test := testOf(it, repo)
 	if test == "" {
 		note := fmt.Sprintf("There's no test command, and orange runs the tests before it commits anything. Set one for the repo (`orange set -repo %s test \"go test ./...\"`) or this item (`orange set %d test \"...\"`), then `orange retry %d`.", repo.Name, it.Number, it.Number)

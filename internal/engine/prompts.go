@@ -18,7 +18,7 @@ markdown, starting at a "Summary" heading:
 - Risks and open questions: anything you're unsure about or need decided
 
 The work lands as one reviewable change (one branch, reviewed and merged as
-a whole), so plan one change, not a series of them.
+a whole), so a plan is for one change, not a series of them.
 
 If the item already contains an earlier plan, everything after it
 (Feedback, Comment, Note and Answers sections, from the people the work is
@@ -64,6 +64,56 @@ const planSchema = `{
     "plan": {"type": "string", "description": "The implementation plan in markdown, starting at the Summary heading"}
   },
   "required": ["plan"]
+}`
+
+// splitPrompt is added to a top-level item's planning prompt: it may split
+// the work instead of planning it.
+const splitPrompt = `
+Instead of a plan, you may split the work into steps, when it is too big
+for one reviewable change, or when the item asks for it in parts. Prefer a
+plan: split only when one change really would be too big to review well.
+In a split:
+- each step is one reviewable change of its own, carried out (planned,
+  coded, reviewed and merged) in order, one at a time, each against the
+  code as the steps before it left it
+- each step leaves the code working, with its tests passing
+- every change the item needs belongs to exactly one step
+- each step's request is self-contained: someone who reads only it (and
+  the code) knows what to do. Say what, not how; that step's planner
+  plans it.
+Report kind "split" with a reason (why it's split this way) and the
+steps; or kind "plan" with the plan.
+`
+
+// stepPrompt is added to the planning prompt of an item that is one step
+// of a split: it plans just that step.
+const stepPrompt = `
+This item is one step of a larger job that was split into steps, done in
+order. Plan only this step; the steps before it are merged, the ones after
+it come later.
+`
+
+// splitSchema is planSchema for an item that may be split.
+const splitSchema = `{
+  "type": "object",
+  "properties": {
+    "kind": {"enum": ["plan", "split"]},
+    "plan": {"type": "string", "description": "With kind plan: the implementation plan in markdown, starting at the Summary heading"},
+    "reason": {"type": "string", "description": "With kind split: why the work is split, and split this way"},
+    "steps": {
+      "type": "array",
+      "description": "With kind split: the steps, in the order they are done (at least two)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {"type": "string", "description": "A short title for the step"},
+          "request": {"type": "string", "description": "What the step must do, self-contained, in markdown"}
+        },
+        "required": ["title", "request"]
+      }
+    }
+  },
+  "required": ["kind"]
 }`
 
 const implementSchema = `{
