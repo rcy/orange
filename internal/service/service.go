@@ -19,6 +19,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -27,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rcy/evoke"
@@ -164,6 +166,11 @@ type Clone struct {
 	// orange's pushes).
 	Account   string `json:"account,omitempty"`
 	PushError string `json:"push_error,omitempty"`
+	// Started: the repo was empty, and orange pushed its first branch
+	// (Base). DefaultBranch says whether the forge now has it as the
+	// repo's default branch ("" if not tried).
+	Started       bool   `json:"started,omitempty"`
+	DefaultBranch string `json:"default_branch,omitempty"`
 }
 
 // RepoDir is where the repo named name is cloned: repos/<name> in the home.
@@ -187,7 +194,15 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 	}
 	sshCmd := gitutil.SSHCommand(acct.KeyFile)
 	log.Printf("%s: acting as %s (key %s)", r.Name, acct.Handle, acct.Fingerprint)
-	if base == "" {
+	empty, err := gitutil.IsEmpty(r.URL, sshCmd)
+	if err != nil {
+		log.Printf("%s: %v", r.Name, err)
+		return Repo{}, Clone{}, domain.Mark(missingRepo(r, acct, err), domain.ErrInvalid)
+	}
+	if empty && base == "" {
+		base = "main"
+	}
+	if !empty && base == "" {
 		log.Printf("%s: asking %s for its default branch", r.Name, r.URL)
 		b, err := gitutil.RemoteHead(r.URL, sshCmd)
 		if err != nil {
@@ -207,11 +222,21 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 	if err != nil {
 		return Repo{}, Clone{}, err
 	}
-	log.Printf("%s: cloning %s (branch %s) into %s", r.Name, r.URL, base, dir)
-	if err := gitutil.Clone(r.URL, base, tmp, sshCmd); err != nil {
-		os.RemoveAll(tmp)
-		log.Printf("%s: clone failed: %v", r.Name, err)
-		return Repo{}, Clone{}, domain.Mark(err, domain.ErrInvalid)
+	if empty {
+		// A new repo: give it its first branch, as orange's account.
+		log.Printf("%s: %s is empty; pushing a first commit on %s", r.Name, r.URL, base)
+		if err := gitutil.Start(tmp, r.URL, base, sshCmd, acct.Handle, "Start "+r.Name); err != nil {
+			os.RemoveAll(tmp)
+			log.Printf("%s: starting it failed: %v", r.Name, err)
+			return Repo{}, Clone{}, domain.Mark(startRefused(r, acct, err), domain.ErrInvalid)
+		}
+	} else {
+		log.Printf("%s: cloning %s (branch %s) into %s", r.Name, r.URL, base, dir)
+		if err := gitutil.Clone(r.URL, base, tmp, sshCmd); err != nil {
+			os.RemoveAll(tmp)
+			log.Printf("%s: clone failed: %v", r.Name, err)
+			return Repo{}, Clone{}, domain.Mark(err, domain.ErrInvalid)
+		}
 	}
 	head, err := gitutil.Run(tmp, "log", "-1", "--format=%h%x00%s")
 	if err != nil {
@@ -230,7 +255,10 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 		return Repo{}, Clone{}, err
 	}
 	log.Printf("%s: cloned into %s, %s at %s %q; registered", r.Name, dir, base, commit, subject)
-	clone := Clone{Dir: dir, Base: base, Commit: commit, Subject: subject, Account: handle}
+	clone := Clone{Dir: dir, Base: base, Commit: commit, Subject: subject, Account: handle, Started: empty}
+	if empty && r.Forge == remote.Tangled {
+		clone.DefaultBranch = s.setDefaultBranch(r, base)
+	}
 	if err := s.applyRepoGit(repo); err != nil {
 		log.Printf("%s: setting up the clone's git config: %v", r.Name, err)
 	}
@@ -386,4 +414,46 @@ func (s *Service) itemCommand(repo string, n int, cmd func(uuid.UUID) evoke.Comm
 		return Item{}, clean(err)
 	}
 	return s.idx.item(repo, n)
+}
+
+// missingRepo explains a remote orange couldn't read: on Tangled, most
+// likely it doesn't exist yet, and orange can't create it (a repo belongs
+// to whoever creates it), so it says how to.
+func missingRepo(r remote.Remote, a Account, err error) error {
+	if r.Forge != remote.Tangled {
+		return err
+	}
+	return fmt.Errorf("%w\n\n%s isn't on Tangled yet, or orange can't read it. A repo belongs to whoever creates it, so create it yourself: "+
+		"tangled.org → New repository, named %s; then add %s as a collaborator (its Settings → Access), and run orange init again "+
+		"(an empty repo is fine: orange pushes its first branch)", err, r.Name, r.Name[strings.Index(r.Name, "/")+1:], a.Handle)
+}
+
+// startRefused explains an empty repo orange couldn't push to.
+func startRefused(r remote.Remote, a Account, err error) error {
+	if r.Forge != remote.Tangled {
+		return err
+	}
+	return fmt.Errorf("%w\n\n%s is empty, but orange couldn't push its first branch as %s: add %s as a collaborator "+
+		"(the repo's Settings → Access), then run orange init again", err, r.Name, a.Handle, a.Handle)
+}
+
+// setDefaultBranch makes branch the default branch of a repo orange just
+// started on Tangled, and says how that went (for init to show): it needs
+// orange to be signed in (orange account login).
+func (s *Service) setDefaultBranch(r remote.Remote, branch string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	c, err := s.Tangled(ctx)
+	if err == nil {
+		var tr tangled.Repo
+		if tr, err = c.Repo(ctx, r.Name); err == nil {
+			err = c.SetDefaultBranch(ctx, tr, branch)
+		}
+	}
+	if err != nil {
+		log.Printf("%s: setting the default branch to %s: %v", r.Name, branch, err)
+		return fmt.Sprintf("not set (%v); set it in the repo's settings on Tangled", err)
+	}
+	log.Printf("%s: default branch is now %s", r.Name, branch)
+	return "set to " + branch
 }

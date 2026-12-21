@@ -118,7 +118,7 @@ func runServe(args []string) {
 
 func runInit(args []string) {
 	fs := flag.NewFlagSet("orange init", flag.ExitOnError)
-	base := fs.String("base", "", "the branch work is based on (default: the remote's default branch)")
+	base := fs.String("base", "", "the branch work is based on (default: the remote's default branch; main for an empty repo)")
 	test := fs.String("test", "", "the command that runs the repo's tests")
 	pos := parse(fs, args)
 	if len(pos) != 1 {
@@ -146,9 +146,18 @@ func runInit(args []string) {
 	if err != nil {
 		fatalf("failed: %v\nnothing was registered", err)
 	}
-	fmt.Printf("cloned %s\n", res.Repo.URL)
-	fmt.Printf("  into:    %s\n", res.Clone.Dir)
-	fmt.Printf("  base:    %s at %s %q\n", res.Clone.Base, res.Clone.Commit, res.Clone.Subject)
+	if res.Clone.Started {
+		fmt.Printf("%s was empty: orange pushed a first commit on %s, as %s\n", res.Repo.URL, res.Clone.Base, res.Clone.Account)
+		fmt.Printf("  into:    %s\n", res.Clone.Dir)
+		fmt.Printf("  base:    %s at %s %q\n", res.Clone.Base, res.Clone.Commit, res.Clone.Subject)
+		if res.Clone.DefaultBranch != "" {
+			fmt.Printf("  default: %s\n", res.Clone.DefaultBranch)
+		}
+	} else {
+		fmt.Printf("cloned %s\n", res.Repo.URL)
+		fmt.Printf("  into:    %s\n", res.Clone.Dir)
+		fmt.Printf("  base:    %s at %s %q\n", res.Clone.Base, res.Clone.Commit, res.Clone.Subject)
+	}
 	fmt.Printf("registered %s\n", res.Repo.Name)
 	if res.Repo.Test != "" {
 		fmt.Printf("  test:    %s\n", res.Repo.Test)

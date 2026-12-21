@@ -350,3 +350,31 @@ func TestIsMergedAfterOthersChangedTheFile(t *testing.T) {
 		t.Errorf("after it lands: %v %q, %v; want applied", ok, how, err)
 	}
 }
+
+func TestStartAnEmptyRemote(t *testing.T) {
+	dir := t.TempDir()
+	bare := filepath.Join(dir, "new.git")
+	sh(t, "", "init", "-q", "--bare", bare)
+	url := "file://" + bare
+	if empty, err := IsEmpty(url, ""); err != nil || !empty {
+		t.Fatalf("IsEmpty(new) = %v, %v", empty, err)
+	}
+	if _, err := IsEmpty("file://"+filepath.Join(dir, "missing.git"), ""); err == nil {
+		t.Error("IsEmpty(missing): want an error")
+	}
+	clone := filepath.Join(dir, "clone")
+	os.Mkdir(clone, 0o755)
+	if err := Start(clone, url, "main", "", "orange.test", "Start the repo"); err != nil {
+		t.Fatal(err)
+	}
+	if empty, _ := IsEmpty(url, ""); empty {
+		t.Error("still empty after Start")
+	}
+	got := sh(t, "", "--git-dir", bare, "log", "-1", "--format=%an <%ae> %s", "main")
+	if got != "orange.test <orange.test> Start the repo" {
+		t.Errorf("first commit = %q", got)
+	}
+	if b := sh(t, clone, "rev-parse", "--abbrev-ref", "origin/main"); b != "origin/main" {
+		t.Errorf("clone doesn't track origin/main: %q", b)
+	}
+}

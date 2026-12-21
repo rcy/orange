@@ -200,3 +200,43 @@ func PushCheck(clone string) error {
 	_, err := git(clone, "push", "--dry-run", "--quiet", "origin", "HEAD:refs/heads/orange/push-check")
 	return err
 }
+
+// IsEmpty reports whether the remote at url exists but has no refs (a
+// repo just created, before anything was pushed). An error means it
+// couldn't be read at all (missing, or not allowed).
+func IsEmpty(url, sshCommand string) (bool, error) {
+	cmd := gitCommand(append(sshConfig(sshCommand), "ls-remote", url)...)
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			return false, fmt.Errorf("reading %s: %w: %s", url, err, strings.TrimSpace(string(ee.Stderr)))
+		}
+		return false, fmt.Errorf("reading %s: %w", url, err)
+	}
+	return strings.TrimSpace(string(out)) == "", nil
+}
+
+// Start gives an empty remote its first branch: in dir (a new, empty
+// directory) it makes a repo whose origin is url, commits an empty first
+// commit on branch as name (also the email: an account handle), and
+// pushes it. dir is then a clone of the remote like any other.
+func Start(dir, url, branch, sshCommand, name, message string) error {
+	steps := [][]string{
+		{"init", "-q", "-b", branch},
+		{"remote", "add", "origin", url},
+		{"-c", "user.name=" + name, "-c", "user.email=" + name, "commit", "-q", "--allow-empty", "-m", message},
+		append(append(sshConfig(sshCommand), "push", "-q", "-u", "origin"), branch),
+		{"fetch", "-q", "origin"},
+	}
+	for i, args := range steps {
+		if i == len(steps)-1 {
+			args = append(sshConfig(sshCommand), args...)
+		}
+		out, err := gitCommand(append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}

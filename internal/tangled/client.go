@@ -522,11 +522,17 @@ func (c *Client) put(ctx context.Context, r Repo, collection, rkey string, rec a
 	return c.write(ctx, r, "com.atproto.repo.putRecord", body)
 }
 
-// write calls method on the repo's knot as the account, and attests what
-// it wrote.
-func (c *Client) write(ctx context.Context, r Repo, method string, body map[string]any) (StrongRef, error) {
+// SetDefaultBranch makes branch the repo's default branch (the account
+// must be its owner or a collaborator).
+func (c *Client) SetDefaultBranch(ctx context.Context, r Repo, branch string) error {
+	return c.procedure(ctx, r, "org.tangled.git.setDefaultBranch", map[string]any{"repo": r.DID, "branch": branch}, nil)
+}
+
+// serviceToken gets a short-lived token from the account's PDS for
+// calling method on the repo's knot.
+func (c *Client) serviceToken(ctx context.Context, r Repo, method string) (string, error) {
 	if c.pds == nil {
-		return StrongRef{}, ErrNotSignedIn
+		return "", ErrNotSignedIn
 	}
 	var tok struct {
 		Token string `json:"token"`
@@ -536,12 +542,31 @@ func (c *Client) write(ctx context.Context, r Repo, method string, body map[stri
 			"aud": r.DID, "lxm": method, "exp": time.Now().Add(60 * time.Second).Unix(),
 		}, &tok)
 	})
+	return tok.Token, err
+}
+
+// procedure calls a procedure (not a record write) on the repo's knot as
+// the account.
+func (c *Client) procedure(ctx context.Context, r Repo, method string, body, out any) error {
+	tok, err := c.serviceToken(ctx, r, method)
+	if err != nil {
+		return err
+	}
+	return c.call("knot", method, true, func() error {
+		return c.knot(r, tok).Post(ctx, syntax.NSID(method), body, out)
+	})
+}
+
+// write calls method on the repo's knot as the account, and attests what
+// it wrote.
+func (c *Client) write(ctx context.Context, r Repo, method string, body map[string]any) (StrongRef, error) {
+	tok, err := c.serviceToken(ctx, r, method)
 	if err != nil {
 		return StrongRef{}, err
 	}
 	var written map[string]any
 	err = c.call("knot", method+" ("+fmt.Sprint(body["collection"])+")", true, func() error {
-		return c.knot(r, tok.Token).Post(ctx, syntax.NSID(method), body, &written)
+		return c.knot(r, tok).Post(ctx, syntax.NSID(method), body, &written)
 	})
 	if err != nil {
 		return StrongRef{}, err

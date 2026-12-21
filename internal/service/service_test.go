@@ -699,3 +699,41 @@ func TestNewItemOpensAnIssue(t *testing.T) {
 		t.Errorf("plain item = %+v, %v", it, err)
 	}
 }
+
+// TestAddEmptyRepo: an empty repo gets its first branch from orange; a
+// missing one is explained (orange can't create it).
+func TestAddEmptyRepo(t *testing.T) {
+	s := open(t, t.TempDir())
+	defer s.Close()
+	dir := t.TempDir()
+	bare := filepath.Join(dir, "new.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	c, _ := fakeTangled(t, false)
+	s.tg.client = c
+	r := remote.Remote{Name: "did:plc:owner/new", Forge: remote.Tangled, URL: "file://" + bare}
+	repo, clone, err := s.AddRepo(r, "", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !clone.Started || clone.Base != "main" || repo.Base != "main" || clone.Subject != "Start did:plc:owner/new" || clone.DefaultBranch != "set to main" {
+		t.Errorf("clone = %+v", clone)
+	}
+	if got, _ := exec.Command("git", "--git-dir", bare, "log", "-1", "--format=%an %s", "main").Output(); strings.TrimSpace(string(got)) != "orange.test Start did:plc:owner/new" {
+		t.Errorf("first commit on the remote = %q", got)
+	}
+	if clone.PushError != "" {
+		t.Errorf("push check after starting it: %s", clone.PushError)
+	}
+
+	// Missing: explained, nothing registered.
+	missing := remote.Remote{Name: "did:plc:owner/nope", Forge: remote.Tangled, URL: "file://" + filepath.Join(dir, "nope.git")}
+	_, _, err = s.AddRepo(missing, "", "")
+	if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), "New repository, named nope") || !strings.Contains(err.Error(), "add orange.test as a collaborator") {
+		t.Errorf("missing repo: %v", err)
+	}
+	if _, err := s.Repo("did:plc:owner/nope"); err == nil {
+		t.Error("a missing repo was registered")
+	}
+}

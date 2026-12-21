@@ -418,3 +418,18 @@ func TestCommentOnAMovedSubject(t *testing.T) {
 		t.Errorf("%d comment writes, want 2 (refused, then the current version)", tries)
 	}
 }
+
+func TestSetDefaultBranch(t *testing.T) {
+	f, srv := newFake(t)
+	f.writes()
+	c, r := client(t, srv)
+	if err := c.SetDefaultBranch(context.Background(), r, "main"); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.callsTo("org.tangled.git.setDefaultBranch")
+	tok := f.callsTo("com.atproto.server.getServiceAuth")
+	if len(calls) != 1 || calls[0].Body["repo"] != repoDID || calls[0].Body["branch"] != "main" || calls[0].Auth != "Bearer svc-org.tangled.git.setDefaultBranch" ||
+		len(tok) != 1 || tok[0].Query["lxm"] != "org.tangled.git.setDefaultBranch" {
+		t.Errorf("calls = %+v; token %+v", calls, tok)
+	}
+}

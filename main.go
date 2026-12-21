@@ -70,7 +70,10 @@ const usage = `usage: orange <command> [flags]
                      (keeps running; Ctrl-C to stop; -budget, -interval,
                      -tangled-interval, -no-engine, -no-tangled)
   init <remote>      register a repo: owner/name on Tangled, or a git URL
-                     (-base branch, default the remote's HEAD; -test command)
+                     (-base branch, default the remote's HEAD; -test command).
+                     An empty repo gets a first commit on main from orange;
+                     on Tangled, create the repo and add orange's account as a
+                     collaborator first
   repos              list the registered repos
   new                write an item in $EDITOR (or -t title [-m body]); it starts as a draft
   status             items by repo and state, and what's waiting for you (default)
