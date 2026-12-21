@@ -179,11 +179,11 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 		return Repo{}, Clone{}, fmt.Errorf("repo %s: %w", r.Name, domain.ErrExists)
 	}
 	acct, hasAcct := s.idx.account()
-	sshCmd := ""
-	if hasAcct {
-		sshCmd = gitutil.SSHCommand(acct.KeyFile)
-		log.Printf("%s: acting as %s (key %s)", r.Name, acct.Handle, acct.Fingerprint)
+	if !hasAcct {
+		return Repo{}, Clone{}, ErrNoAccount
 	}
+	sshCmd := gitutil.SSHCommand(acct.KeyFile)
+	log.Printf("%s: acting as %s (key %s)", r.Name, acct.Handle, acct.Fingerprint)
 	if base == "" {
 		log.Printf("%s: asking %s for its default branch", r.Name, r.URL)
 		b, err := gitutil.RemoteHead(r.URL, sshCmd)
@@ -220,10 +220,7 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 		os.RemoveAll(tmp)
 		return Repo{}, Clone{}, err
 	}
-	var handle string
-	if hasAcct {
-		handle = acct.Handle
-	}
+	handle := acct.Handle
 	repo, err := s.registerRepo(uuid.New(), r, base, test)
 	if err != nil {
 		os.RemoveAll(dir) // the clone just made; nothing else uses it yet

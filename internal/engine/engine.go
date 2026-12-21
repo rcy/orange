@@ -38,6 +38,8 @@ type Engine struct {
 	cfg   Config
 	actor domain.Actor
 	log   *log.Logger
+
+	noAccount bool // logged that there's no account, so there's no work
 }
 
 // Me is the actor the engine acts as.
@@ -114,6 +116,19 @@ func (e *Engine) listen(ctx context.Context, wake chan<- struct{}) {
 // nothing left to do (or ctx is done).
 func (e *Engine) Step(ctx context.Context, checkMerges bool) {
 	e.ctx = ctx
+	// Without an account orange can't fetch or push (it never uses your
+	// credentials), so it does nothing; items wait.
+	if _, ok := e.svc.Account(); !ok {
+		if !e.noAccount {
+			e.log.Print("orange has no account, so it does no work (it never uses your own credentials); items wait until: orange account add <handle>")
+			e.noAccount = true
+		}
+		return
+	}
+	if e.noAccount {
+		e.log.Print("orange has an account again; working")
+		e.noAccount = false
+	}
 	fetched := map[string]bool{} // repos fetched this step
 	for ctx.Err() == nil {
 		it, ok := e.next()

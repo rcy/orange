@@ -18,7 +18,7 @@ const testTimeout = 30 * time.Minute
 
 // Run runs git in dir and returns its trimmed stdout.
 func Run(dir string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	out, err := gitCommand(append([]string{"-C", dir}, args...)...).Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -55,7 +55,7 @@ func SyncWithRef(wt, ref, branch, resume string) (merged, conflict string, err e
 	if _, err := Run(wt, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
 		return "", "", fmt.Errorf("%s does not exist", ref)
 	}
-	if exec.Command("git", "-C", wt, "merge-base", "--is-ancestor", ref, "HEAD").Run() == nil {
+	if gitCommand("-C", wt, "merge-base", "--is-ancestor", ref, "HEAD").Run() == nil {
 		return "", "", nil // already contains everything on ref
 	}
 	commits, err := Run(wt, "log", "--oneline", "-n", "20", "HEAD.."+ref)
@@ -65,13 +65,13 @@ func SyncWithRef(wt, ref, branch, resume string) (merged, conflict string, err e
 	n := len(strings.Split(commits, "\n"))
 
 	msg := fmt.Sprintf("Merge %s into %s", ref, branch)
-	out, mergeErr := exec.Command("git", "-C", wt, "merge", "--no-edit", "-m", msg, ref).CombinedOutput()
+	out, mergeErr := gitCommand("-C", wt, "merge", "--no-edit", "-m", msg, ref).CombinedOutput()
 	if mergeErr == nil {
 		return fmt.Sprintf("merged %d commit(s) from %s into %s", n, ref, branch), "", nil
 	}
 
 	files, _ := Run(wt, "diff", "--name-only", "--diff-filter=U")
-	if abortErr := exec.Command("git", "-C", wt, "merge", "--abort").Run(); abortErr != nil {
+	if abortErr := gitCommand("-C", wt, "merge", "--abort").Run(); abortErr != nil {
 		return "", "", fmt.Errorf("merging %s failed, and `git merge --abort` also failed (%v); check %s by hand:\n\n```text\n%s\n```", ref, abortErr, wt, Tail(string(out), 40))
 	}
 	if files == "" { // failed for a reason other than conflicts
@@ -123,8 +123,7 @@ func resolve(path string) string {
 // remote has no HEAD branch. sshCommand, if set, is the ssh git uses (to
 // offer one account's key only).
 func RemoteHead(url, sshCommand string) (string, error) {
-	cmd := exec.Command("git", append(sshConfig(sshCommand), "ls-remote", "--symref", url, "HEAD")...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := gitCommand(append(sshConfig(sshCommand), "ls-remote", "--symref", url, "HEAD")...)
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -150,21 +149,27 @@ func RemoteHead(url, sshCommand string) (string, error) {
 // credential helper. sshCommand is used for the clone only; SetConfig puts
 // it in the clone's config for what follows.
 func Clone(url, branch, dir, sshCommand string) error {
-	cmd := exec.Command("git", append(sshConfig(sshCommand), "clone", "--quiet", "--branch", branch, url, dir)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := gitCommand(append(sshConfig(sshCommand), "clone", "--quiet", "--branch", branch, url, dir)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clone %s: %w: %s", url, err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
-// sshConfig is the -c option that makes one git command use sshCommand.
+// sshConfig is the -c options for one git command that talks to a remote:
+// no credential helpers (they'd offer yours over https), and sshCommand,
+// if set, as the ssh to use.
 func sshConfig(sshCommand string) []string {
-	if sshCommand == "" {
-		return nil
+	opts := []string{"-c", "credential.helper="}
+	if sshCommand != "" {
+		opts = append(opts, "-c", "core.sshCommand="+sshCommand)
 	}
-	return []string{"-c", "core.sshCommand=" + sshCommand}
+	return opts
 }
+
+// NoSSH is the ssh command for a clone when orange has no account: it
+// refuses, so nothing ever connects with your own keys.
+const NoSSH = "sh -c 'echo orange has no account, so it does not connect to remotes: orange account add HANDLE >&2; exit 1'"
 
 // SSHCommand is the ssh git should use to offer only the key in keyFile:
 // not the agent's keys, not ~/.ssh's defaults. A forge that maps keys to
@@ -187,4 +192,39 @@ func UnsetConfig(dir, key string) error {
 	}
 	_, err := Run(dir, "config", "--local", "--unset-all", key)
 	return err
+}
+
+// gitCommand is git with args, run in an environment that can only use
+// what orange configures: no prompts, and none of the variables through
+// which your own credentials or identity would get in. GIT_SSH and
+// GIT_SSH_COMMAND would override the clone's core.sshCommand (orange's
+// key); SSH_AUTH_SOCK is your agent; the askpass helpers would supply
+// passwords; GIT_AUTHOR_*/GIT_COMMITTER_* would override the commit
+// identity; GIT_CONFIG_* could inject any config.
+func gitCommand(args ...string) *exec.Cmd {
+	cmd := exec.Command("git", args...)
+	cmd.Env = safeEnv()
+	return cmd
+}
+
+// unsafeEnv are the variables gitCommand drops: exact names, and prefixes
+// (ending in _).
+var unsafeEnv = []string{
+	"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "SSH_AUTH_SOCK", "SSH_ASKPASS", "GIT_ASKPASS",
+	"GIT_AUTHOR_", "GIT_COMMITTER_", "GIT_CONFIG_", "GIT_TERMINAL_PROMPT",
+}
+
+func safeEnv() []string {
+	var env []string
+outer:
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		for _, u := range unsafeEnv {
+			if name == u || strings.HasSuffix(u, "_") && strings.HasPrefix(name, u) {
+				continue outer
+			}
+		}
+		env = append(env, kv)
+	}
+	return append(env, "GIT_TERMINAL_PROMPT=0")
 }

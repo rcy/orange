@@ -38,6 +38,9 @@ func serve(t *testing.T, dir string) *service.Service {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svc.AddAccount("orange.test", ""); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- api.Serve(ctx, svc) }()
@@ -194,16 +197,16 @@ func TestEvents(t *testing.T) {
 		types = append(types, r.Type)
 		return nil
 	})
-	if err != nil || !reflect.DeepEqual(types, []string{"RepoRegistered", "ItemCreated"}) {
+	if err != nil || !reflect.DeepEqual(types, []string{"AccountAdded", "RepoRegistered", "ItemCreated"}) {
 		t.Fatalf("history: %v, %v", types, err)
 	}
 
-	// Follow from seq 1: get ItemCreated from the replay, then the
+	// Follow from seq 2: get ItemCreated from the replay, then the
 	// transition fired while following, each once.
 	got := make(chan Record, 10)
 	done := make(chan error, 1)
 	go func() {
-		done <- c.Events(EventsOptions{Since: 1, Follow: true}, func(r Record) error {
+		done <- c.Events(EventsOptions{Since: 2, Follow: true}, func(r Record) error {
 			got <- r
 			if r.Type == "Transitioned" {
 				return errStop
@@ -211,8 +214,8 @@ func TestEvents(t *testing.T) {
 			return nil
 		})
 	}()
-	if r := <-got; r.Seq != 2 || r.Type != "ItemCreated" {
-		t.Errorf("first followed event = %d %s, want 2 ItemCreated", r.Seq, r.Type)
+	if r := <-got; r.Seq != 3 || r.Type != "ItemCreated" {
+		t.Errorf("first followed event = %d %s, want 3 ItemCreated", r.Seq, r.Type)
 	}
 	if _, err := c.Fire(api.FireRequest{Repo: "remote", Number: 1, Signal: "start", Actor: &me}); err != nil {
 		t.Fatal(err)
@@ -225,8 +228,8 @@ func TestEvents(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the fired event never arrived")
 	}
-	if r := <-got; r.Seq != 3 || r.Type != "Transitioned" {
-		t.Errorf("live event = %d %s, want 3 Transitioned", r.Seq, r.Type)
+	if r := <-got; r.Seq != 4 || r.Type != "Transitioned" {
+		t.Errorf("live event = %d %s, want 4 Transitioned", r.Seq, r.Type)
 	}
 	if len(got) != 0 {
 		t.Errorf("%d extra events (duplicates?)", len(got))

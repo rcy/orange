@@ -16,8 +16,7 @@ import (
 // git runs git in dir without prompting, returning trimmed stdout, or an
 // error with git's stderr.
 func git(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd := gitCommand(append([]string{"-C", dir}, args...)...)
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -93,7 +92,7 @@ func MergeBase(dir, a, b string) (string, error) {
 // change was made separately. A branch that changed nothing is never
 // merged.
 func IsMerged(clone, head, base, baseRef string) (bool, string, error) {
-	if exec.Command("git", "-C", clone, "merge-base", "--is-ancestor", head, baseRef).Run() == nil {
+	if gitCommand("-C", clone, "merge-base", "--is-ancestor", head, baseRef).Run() == nil {
 		return true, "merged", nil
 	}
 	files, err := Run(clone, "diff", "--name-only", "--no-renames", base, head)
@@ -104,7 +103,7 @@ func IsMerged(clone, head, base, baseRef string) (bool, string, error) {
 		return false, "", nil
 	}
 	args := append([]string{"-C", clone, "diff", "--quiet", "--no-renames", head, baseRef, "--"}, strings.Split(files, "\n")...)
-	switch err := exec.Command("git", args...).Run(); {
+	switch err := gitCommand(args...).Run(); {
 	case err == nil:
 		return true, "applied", nil
 	case isExit(err, 1):

@@ -111,7 +111,13 @@ func runInit(args []string) {
 	rem, err := remote.Parse(pos[0])
 	check(err)
 	c := client.New(home())
-	fmt.Printf("registering %s\n", rem.Name)
+	acct, err := c.Account()
+	var e *client.Error
+	if errors.As(err, &e) && e.Status == 404 {
+		fatalf("orange has no account yet, and never connects to remotes with your own credentials.\nGive it one first: orange account add <handle> (then publish its key on the forge)")
+	}
+	check(err)
+	fmt.Printf("registering %s, as %s\n", rem.Name, acct.Handle)
 	fmt.Printf("  forge:   %s\n", rem.Forge)
 	fmt.Printf("  remote:  %s\n", rem.URL)
 	if *base != "" {
@@ -133,11 +139,7 @@ func runInit(args []string) {
 	} else {
 		fmt.Printf("  test:    none yet; set one with: orange set -repo %s test \"<command>\"\n", res.Repo.Name)
 	}
-	if res.Clone.Account != "" {
-		fmt.Printf("  acts as: %s (pushes with its key only)\n", res.Clone.Account)
-	} else {
-		fmt.Printf("  acts as: no account; git uses your own credentials (orange account add <handle> to give orange its own)\n")
-	}
+	fmt.Printf("  acts as: %s (its key only)\n", res.Clone.Account)
 	if res.Clone.PushError == "" {
 		fmt.Printf("  push:    ok (a dry-run push was accepted)\n")
 	} else {
@@ -165,7 +167,7 @@ func runAccount(args []string) {
 		a, err := c.Account()
 		var e *client.Error
 		if errors.As(err, &e) && e.Status == 404 {
-			fmt.Println("orange has no account; git uses your own credentials. Give it one with: orange account add <handle>")
+			fmt.Println("orange has no account, so it doesn't fetch or push (it never uses your own credentials). Give it one with: orange account add <handle>")
 			return
 		}
 		check(err)
@@ -197,8 +199,9 @@ func runAccount(args []string) {
 		}
 		a, err := c.RemoveAccount()
 		check(err)
-		fmt.Printf("orange no longer acts as %s; its key (%s) is deleted, and git uses your own credentials again.\n", a.Handle, a.Fingerprint)
-		fmt.Printf("If you published that key on %s, remove it there too. Give orange an account again with: orange account add <handle>\n", a.Handle)
+		fmt.Printf("orange no longer acts as %s; its key (%s) is deleted.\n", a.Handle, a.Fingerprint)
+		fmt.Println("Until it has another account, orange doesn't fetch or push at all (it never uses your own credentials), so items wait.")
+		fmt.Printf("If you published that key on %s, remove it there too. Give orange its account with: orange account add <handle>\n", a.Handle)
 	case "check":
 		fs := flag.NewFlagSet("orange account check", flag.ExitOnError)
 		repo := fs.String("repo", "", "check this repo only")

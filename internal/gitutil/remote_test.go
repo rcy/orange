@@ -287,3 +287,22 @@ func TestPushCheckAndConfig(t *testing.T) {
 		t.Errorf("unsetting what isn't set: %v", err)
 	}
 }
+
+func TestSafeEnv(t *testing.T) {
+	for k, v := range map[string]string{
+		"GIT_SSH_COMMAND": "ssh -i mine", "GIT_SSH": "x", "SSH_AUTH_SOCK": "/agent", "GIT_ASKPASS": "x",
+		"GIT_AUTHOR_NAME": "me", "GIT_COMMITTER_EMAIL": "me@x", "GIT_CONFIG_COUNT": "1", "GIT_TERMINAL_PROMPT": "1",
+		"ORANGE_KEEP": "yes",
+	} {
+		t.Setenv(k, v)
+	}
+	env := strings.Join(safeEnv(), "\n")
+	for _, gone := range []string{"GIT_SSH_COMMAND=", "GIT_SSH=", "SSH_AUTH_SOCK=", "GIT_ASKPASS=", "GIT_AUTHOR_NAME=", "GIT_COMMITTER_EMAIL=", "GIT_CONFIG_COUNT=", "GIT_TERMINAL_PROMPT=1"} {
+		if strings.Contains(env, gone) {
+			t.Errorf("safeEnv keeps %s", gone)
+		}
+	}
+	if !strings.Contains(env, "ORANGE_KEEP=yes") || !strings.Contains(env, "GIT_TERMINAL_PROMPT=0") {
+		t.Errorf("safeEnv lost the rest:\n%s", env)
+	}
+}

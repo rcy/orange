@@ -70,10 +70,14 @@ func (s *Service) AddAccount(handle, forge string) (Account, error) {
 	return a, nil
 }
 
+// ErrNoAccount means orange has no account to connect to remotes as; it
+// never uses your own credentials instead.
+var ErrNoAccount = domain.Mark(errors.New("orange has no account, and never connects to remotes with your own credentials; give it one: orange account add <handle>"), domain.ErrInvalid)
+
 // RemoveAccount stops orange acting as its account: it records the
 // removal, deletes the key orange made for it (unpublish it from the
-// forge account too), and puts every clone back on git's defaults. It
-// returns the account that was removed.
+// forge account too), and leaves every clone unable to connect until
+// another account is added. It returns the account that was removed.
 func (s *Service) RemoveAccount() (Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -108,23 +112,27 @@ func (s *Service) applyAllRepoGit() {
 }
 
 // applyRepoGit makes the repo's clone (and so all its worktrees) act as
-// orange's account: every fetch and push offers only the account's key.
-// Git needs an author for every commit and would otherwise take yours
-// (your global user.name and user.email), so commits are authored as the
-// handle; who pushed is what the key says. With no account, git uses its
-// defaults.
+// orange's account: every fetch and push offers only the account's key,
+// and no credential helper is asked. Git needs an author for every commit
+// and would otherwise take yours (your global user.name and user.email),
+// so commits are authored as the handle; who pushed is what the key says.
+// With no account the clone can't connect at all (gitutil.NoSSH): orange
+// never falls back to your credentials.
 func (s *Service) applyRepoGit(r Repo) error {
 	if _, err := os.Stat(r.Dir); err != nil {
 		return err
 	}
+	if err := gitutil.SetConfig(r.Dir, "credential.helper", ""); err != nil {
+		return err
+	}
 	a, ok := s.idx.account()
 	if !ok {
-		for _, key := range []string{"core.sshCommand", "user.name", "user.email"} {
+		for _, key := range []string{"user.name", "user.email"} {
 			if err := gitutil.UnsetConfig(r.Dir, key); err != nil {
 				return err
 			}
 		}
-		return nil
+		return gitutil.SetConfig(r.Dir, "core.sshCommand", gitutil.NoSSH)
 	}
 	for key, value := range map[string]string{
 		"core.sshCommand": gitutil.SSHCommand(a.KeyFile),
@@ -149,6 +157,9 @@ type PushCheck struct {
 // orange's account), whether the remote would accept orange's pushes: for
 // repo, or every repo if it's "". Nothing is pushed.
 func (s *Service) CheckPush(repo string) ([]PushCheck, error) {
+	if _, ok := s.idx.account(); !ok {
+		return nil, ErrNoAccount
+	}
 	repos := s.idx.repoList()
 	if repo != "" {
 		r, err := s.idx.repo(repo)

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"orange/internal/domain"
+	"orange/internal/gitutil"
 	"orange/internal/remote"
 )
 
@@ -52,11 +53,18 @@ func addRepo(t *testing.T, s *Service, r remote.Remote) {
 	}
 }
 
+// open opens home, giving the service an account if it has none: orange
+// won't touch a remote without one.
 func open(t *testing.T, home string) *Service {
 	t.Helper()
 	s, err := Open(home)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := s.Account(); !ok {
+		if _, err := s.AddAccount("orange.test", ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return s
 }
@@ -360,20 +368,29 @@ func gitConfig(t *testing.T, dir, key string) string {
 
 func TestAccount(t *testing.T) {
 	home := t.TempDir()
-	s := open(t, home)
+	s, err := Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := s.Account(); ok {
 		t.Fatal("a new instance has an account")
 	}
-	// A repo registered before the account uses git's defaults…
+	// Without an account orange touches no remote, so it can't add repos.
 	app := remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "main")}
-	before, clone, err := s.AddRepo(app, "", "")
-	if err != nil || clone.Account != "" || gitConfig(t, before.Dir, "core.sshCommand") != "" {
-		t.Fatalf("before the account: %+v, %v", clone, err)
+	if _, _, err := s.AddRepo(app, "", ""); !errors.Is(err, ErrNoAccount) {
+		t.Fatalf("add a repo with no account: %v, want ErrNoAccount", err)
+	}
+	if _, err := s.CheckPush(""); !errors.Is(err, ErrNoAccount) {
+		t.Errorf("push check with no account: %v, want ErrNoAccount", err)
 	}
 
 	a, err := s.AddAccount("@orange.rcy.sh", "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	before, clone, err := s.AddRepo(app, "", "")
+	if err != nil || clone.Account != "orange.rcy.sh" {
+		t.Fatalf("add a repo: %+v, %v", clone, err)
 	}
 	if a.Handle != "orange.rcy.sh" || a.Forge != remote.Tangled ||
 		!strings.HasPrefix(a.PublicKey, "ssh-ed25519 ") || !strings.HasPrefix(a.Fingerprint, "SHA256:") {
@@ -397,8 +414,8 @@ func TestAccount(t *testing.T) {
 		t.Error("the private key is in the store")
 	}
 
-	// …and acts as the account as soon as there is one, as does a repo
-	// added after: only its key is offered, and commits are by it.
+	// Every repo acts as the account: only its key is offered, no
+	// credential helper is asked, and commits are by it.
 	r, clone, err := s.AddRepo(tangled(t), "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -414,6 +431,9 @@ func TestAccount(t *testing.T) {
 		// Commits by the handle, never by whoever runs orange.
 		if gitConfig(t, dir, "user.name") != "orange.rcy.sh" || gitConfig(t, dir, "user.email") != "orange.rcy.sh" {
 			t.Errorf("%s: commit identity not set", dir)
+		}
+		if out, err := exec.Command("git", "-C", dir, "config", "--local", "--get-all", "credential.helper").Output(); err != nil || strings.TrimSpace(string(out)) != "" {
+			t.Errorf("%s: credential.helper = %q, %v; want it set empty", dir, out, err)
 		}
 	}
 	if checks, err := s.CheckPush(""); err != nil || len(checks) != 2 || !checks[0].OK || !checks[1].OK {
@@ -447,8 +467,14 @@ func TestAccount(t *testing.T) {
 	if _, err := os.Stat(a.KeyFile); !os.IsNotExist(err) {
 		t.Errorf("key still there: %v", err)
 	}
-	if gitConfig(t, r.Dir, "core.sshCommand") != "" || gitConfig(t, r.Dir, "user.name") != "" {
-		t.Error("clone still acts as the removed account")
+	if gitConfig(t, r.Dir, "core.sshCommand") != gitutil.NoSSH || gitConfig(t, r.Dir, "user.name") != "" {
+		t.Errorf("after removal the clone can still connect: core.sshCommand = %q", gitConfig(t, r.Dir, "core.sshCommand"))
+	}
+	// (The test remotes are file://, which don't use ssh; point the clone
+	// at an ssh remote to see the refusal.)
+	exec.Command("git", "-C", r.Dir, "remote", "set-url", "origin", "git@example.invalid:me/test").Run()
+	if err := gitutil.Fetch(r.Dir); err == nil || !strings.Contains(err.Error(), "has no account") {
+		t.Errorf("fetch with no account: %v, want a refusal", err)
 	}
 	if _, err := s.RemoveAccount(); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("remove twice: %v, want ErrNotFound", err)

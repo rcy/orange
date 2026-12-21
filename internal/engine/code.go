@@ -262,7 +262,7 @@ func requestedBy(it service.Item) string {
 func (e *Engine) pushHint() string {
 	a, ok := e.svc.Account()
 	if !ok {
-		return "orange has no account of its own, so git pushed with whatever your SSH agent offered. Give it one (`orange account add <handle>`), publish its key on the forge, then `orange account check`."
+		return "orange has no account now, so it can't push (it never uses your own credentials). Give it one (`orange account add <handle>`), publish its key on the forge, then `orange account check`."
 	}
 	return fmt.Sprintf("orange pushed as %s, offering only that account's key (%s). Check that the key is published on the account (`orange account` shows it), then `orange account check`.", a.Handle, a.Fingerprint)
 }

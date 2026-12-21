@@ -61,6 +61,9 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { svc.Close() })
+	if _, err := svc.AddAccount("orange.test", "git"); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := svc.AddRepo(remote.Remote{Name: "app", Forge: remote.Git, URL: "file://" + w.remote}, "", "sh test.sh"); err != nil {
 		t.Fatal(err)
 	}
@@ -340,13 +343,10 @@ func TestStopMidRun(t *testing.T) {
 	}
 }
 
-// TestCommitIdentity: once orange has an account, the work is committed
+// TestCommitIdentity: the work is committed
 // as the account, with trailers naming the item, the run and who asked.
 func TestCommitIdentity(t *testing.T) {
 	w := newWorld(t)
-	if _, err := w.svc.AddAccount("orange.example", "git"); err != nil {
-		t.Fatal(err)
-	}
 	// The world sets GIT_AUTHOR_* for its own commits; they'd override the
 	// clone's config, which is what's under test. (t.Setenv restores them.)
 	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
@@ -355,7 +355,7 @@ func TestCommitIdentity(t *testing.T) {
 	it := w.coded(t, "Add b")
 	got := git(t, "", "--git-dir", w.remote, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%B", it.Branch.HeadSHA)
 	parts := strings.SplitN(got, "|", 3)
-	if parts[0] != "orange.example <orange.example>" || parts[1] != "orange.example <orange.example>" {
+	if parts[0] != "orange.test <orange.test>" || parts[1] != "orange.test <orange.test>" {
 		t.Errorf("author|committer = %s|%s", parts[0], parts[1])
 	}
 	run := it.Runs[len(it.Runs)-1].ID.String()[:8]
@@ -363,5 +363,19 @@ func TestCommitIdentity(t *testing.T) {
 		if !strings.Contains(parts[2], want) {
 			t.Errorf("message lacks %q:\n%s", want, parts[2])
 		}
+	}
+}
+
+// TestNoAccountNoWork: with no account the engine fetches, runs and pushes
+// nothing; items wait for one.
+func TestNoAccountNoWork(t *testing.T) {
+	w := newWorld(t)
+	if _, err := w.svc.RemoveAccount(); err != nil {
+		t.Fatal(err)
+	}
+	w.item(t, "Waits")
+	w.eng.Step(context.Background(), true)
+	if it := w.get(t, 1); it.State != "plan" || len(it.Runs) != 0 || w.fake.Ran() {
+		t.Errorf("worked without an account: %s, %d runs, agent ran %v", it.State, len(it.Runs), w.fake.Ran())
 	}
 }
