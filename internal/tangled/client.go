@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
@@ -36,6 +37,9 @@ type Client struct {
 	bobbin *atclient.APIClient
 	pds    *atclient.APIClient // nil when not signed in
 	dir    identity.Directory
+
+	handlesMu sync.Mutex
+	handles   map[string]string // DID -> handle, as resolved
 
 	// DID is the signed-in account's DID ("" when not signed in).
 	DID string
@@ -105,9 +109,10 @@ func (c *Client) ResolveDID(ctx context.Context, s string) (string, error) {
 // Repo is a repo on Tangled: its own DID (where its records live) and the
 // knot that hosts it.
 type Repo struct {
-	Name string // owner/name, as given
-	DID  string
-	Knot string // https origin
+	Name  string // owner/name, as given
+	DID   string
+	Knot  string // https origin
+	Owner string // the owner's DID
 }
 
 // Repo looks up "owner/name" (owner a handle or DID).
@@ -138,7 +143,81 @@ func (c *Client) Repo(ctx context.Context, name string) (Repo, error) {
 	if !strings.Contains(knot, "://") {
 		knot = "https://" + knot
 	}
-	return Repo{Name: name, DID: uri.Authority().String(), Knot: knot}, nil
+	return Repo{Name: name, DID: uri.Authority().String(), Knot: knot, Owner: ownerDID}, nil
+}
+
+// Collaborators lists the DIDs of a repo's collaborators (its
+// org.tangled.graph.collaborator records, keyed by the collaborator's DID),
+// read from its knot.
+func (c *Client) Collaborators(ctx context.Context, r Repo) ([]string, error) {
+	var out []string
+	cursor := ""
+	for {
+		var page struct {
+			Cursor  string `json:"cursor"`
+			Records []struct {
+				URI string `json:"uri"`
+			} `json:"records"`
+		}
+		params := map[string]any{"repo": r.DID, "collection": "org.tangled.graph.collaborator", "limit": 100}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		err := c.call("knot", "com.atproto.repo.listRecords (collaborators)", false, func() error {
+			return c.knot(r, "").Get(ctx, "com.atproto.repo.listRecords", params, &page)
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range page.Records {
+			if did := rec.URI[strings.LastIndex(rec.URI, "/")+1:]; strings.HasPrefix(did, "did:") {
+				out = append(out, did)
+			}
+		}
+		if page.Cursor == "" || page.Cursor == cursor || len(page.Records) == 0 {
+			return out, nil
+		}
+		cursor = page.Cursor
+	}
+}
+
+// Handle returns did's handle (cached), or did itself if it has none that
+// verifies.
+func (c *Client) Handle(ctx context.Context, did string) string {
+	c.handlesMu.Lock()
+	h, ok := c.handles[did]
+	c.handlesMu.Unlock()
+	if ok {
+		return h
+	}
+	h = did
+	if d, err := syntax.ParseDID(did); err == nil {
+		if ident, err := c.dir.LookupDID(ctx, d); err == nil && !ident.Handle.IsInvalidHandle() {
+			h = ident.Handle.String()
+		}
+	}
+	c.handlesMu.Lock()
+	if c.handles == nil {
+		c.handles = map[string]string{}
+	}
+	c.handles[did] = h
+	c.handlesMu.Unlock()
+	return h
+}
+
+// Replied reports whether the signed-in account has replied to comment
+// (on subject).
+func (c *Client) Replied(ctx context.Context, subject, comment string) (bool, error) {
+	cs, err := c.Comments(ctx, subject)
+	if err != nil {
+		return false, err
+	}
+	for _, x := range cs {
+		if x.Editor == c.DID && x.ReplyTo != nil && x.ReplyTo.URI == comment {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Tickets lists a repo's tickets (issues and pull requests), newest first

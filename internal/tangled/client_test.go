@@ -348,3 +348,38 @@ func TestRecordShapes(t *testing.T) {
 		t.Errorf("label key = %q", def.Key())
 	}
 }
+
+func TestCollaboratorsAndReplied(t *testing.T) {
+	f, srv := newFake(t)
+	f.on["com.atproto.repo.listRecords"] = func(c call) (int, any) {
+		if c.Query["collection"] != "org.tangled.graph.collaborator" || c.Query["repo"] != repoDID {
+			return 400, map[string]any{"error": "InvalidRequest"}
+		}
+		return 200, map[string]any{"cursor": nil, "records": []any{
+			map[string]any{"uri": "at://" + repoDID + "/org.tangled.graph.collaborator/" + botDID, "value": map[string]any{}},
+			map[string]any{"uri": "at://" + repoDID + "/org.tangled.graph.collaborator/did:plc:friend", "value": map[string]any{}},
+		}}
+	}
+	ticket := "at://" + repoDID + "/" + NSIDTicket + "/9"
+	f.on["org.tangled.feed.listComments"] = func(c call) (int, any) {
+		return 200, map[string]any{"items": []any{
+			map[string]any{"uri": "at://x/c/1", "editor": "did:plc:owner", "body": map[string]any{"text": "/fire bogus"}},
+			map[string]any{"uri": "at://x/c/2", "editor": botDID, "replyTo": map[string]any{"uri": "at://x/c/1", "cid": "c"}, "body": map[string]any{"text": "no"}},
+		}}
+	}
+	c, r := client(t, srv)
+	got, err := c.Collaborators(context.Background(), r)
+	if err != nil || !reflect.DeepEqual(got, []string{botDID, "did:plc:friend"}) {
+		t.Errorf("collaborators = %v, %v", got, err)
+	}
+	if ok, err := c.Replied(context.Background(), ticket, "at://x/c/1"); err != nil || !ok {
+		t.Errorf("replied to c/1 = %v, %v", ok, err)
+	}
+	if ok, _ := c.Replied(context.Background(), ticket, "at://x/c/2"); ok {
+		t.Error("replied to its own comment?")
+	}
+	c.handles = map[string]string{"did:plc:owner": "rcy.sh"}
+	if h := c.Handle(context.Background(), "did:plc:owner"); h != "rcy.sh" {
+		t.Errorf("cached handle = %q", h)
+	}
+}
