@@ -182,6 +182,11 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		x.accts[rec.AggregateID] = &Account{ID: rec.AggregateID, Handle: e.Handle, Forge: e.Forge, PublicKey: e.PublicKey,
 			Fingerprint: e.Fingerprint, KeyFile: e.KeyFile}
 		return nil
+	case domain.AccountSignedIn:
+		if a, ok := x.accts[rec.AggregateID]; ok {
+			a.DID, a.PDS = e.DID, e.PDS
+		}
+		return nil
 	case domain.AccountRemoved:
 		delete(x.accts, rec.AggregateID)
 		return nil
@@ -423,6 +428,13 @@ type Account struct {
 	PublicKey   string    `json:"public_key"`
 	Fingerprint string    `json:"fingerprint"`
 	KeyFile     string    `json:"key_file"`
+	// DID and PDS are set once orange has signed in to the account
+	// (orange account login).
+	DID string `json:"did,omitempty"`
+	PDS string `json:"pds,omitempty"`
+	// SignedIn: orange has the account's app password, so it can act on
+	// the forge (not only push).
+	SignedIn bool `json:"signed_in"`
 }
 
 // account returns the instance's account, if it has one.

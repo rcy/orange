@@ -153,6 +153,13 @@ func (c *Client) AddAccount(req api.AccountRequest) (service.Account, error) {
 	return out, c.do("POST", "/account", req, &out)
 }
 
+// AccountLogin has the service sign in to its account with an app
+// password, and keep it.
+func (c *Client) AccountLogin(password string) (service.Account, error) {
+	var out service.Account
+	return out, c.do("POST", "/account/login", api.LoginRequest{Password: password}, &out)
+}
+
 // RemoveAccount has the service stop acting as its account and delete its
 // key; it returns the account removed.
 func (c *Client) RemoveAccount() (service.Account, error) {

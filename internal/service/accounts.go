@@ -88,7 +88,8 @@ func (s *Service) RemoveAccount() (Account, error) {
 	if err := s.accts.Handle(domain.RemoveAccount{ID: a.ID}); err != nil {
 		return Account{}, clean(err)
 	}
-	for _, f := range []string{a.KeyFile, a.KeyFile + ".pub"} {
+	s.ForgetTangled()
+	for _, f := range []string{a.KeyFile, a.KeyFile + ".pub", passwordFile(a)} {
 		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Printf("removing %s: %v", f, err)
 		}
@@ -100,7 +101,14 @@ func (s *Service) RemoveAccount() (Account, error) {
 }
 
 // Account returns the account orange acts as, if it has one.
-func (s *Service) Account() (Account, bool) { return s.idx.account() }
+func (s *Service) Account() (Account, bool) {
+	a, ok := s.idx.account()
+	if ok {
+		_, err := os.Stat(passwordFile(a))
+		a.SignedIn = err == nil
+	}
+	return a, ok
+}
 
 // applyAllRepoGit applies the account to every repo's clone.
 func (s *Service) applyAllRepoGit() {

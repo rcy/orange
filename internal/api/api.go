@@ -19,7 +19,9 @@
 //	GET  /account                the account orange acts as (404 if none)
 //	POST /account                give orange its account, with a new SSH key:
 //	                             {"handle", "forge"?}; replies with its public key
-//	DELETE /account              stop acting as it, and delete its key
+//	POST /account/login          sign in to it with an app password: {"password"};
+//	                             kept for orange to sign in with (0600, never logged)
+//	DELETE /account              stop acting as it, and delete its key and password
 //	POST /account/check          can orange push? {"repo"?}: a dry-run push from
 //	                             each repo (or repo)
 //	GET  /runs/{id}              an agent run's transcript (id, or its first 8+
@@ -119,6 +121,11 @@ type AccountRequest struct {
 	Forge  string `json:"forge,omitempty"`
 }
 
+// LoginRequest is the body of POST /account/login.
+type LoginRequest struct {
+	Password string `json:"password"`
+}
+
 // AccountCheckRequest is the body of POST /account/check.
 type AccountCheckRequest struct {
 	Repo string `json:"repo,omitempty"`
@@ -155,6 +162,18 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 			return
 		}
 		reply(w, http.StatusCreated, a)
+	})
+	mux.HandleFunc("POST /account/login", func(w http.ResponseWriter, r *http.Request) {
+		var req LoginRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		a, err := svc.AccountLogin(r.Context(), req.Password)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, a)
 	})
 	mux.HandleFunc("DELETE /account", func(w http.ResponseWriter, r *http.Request) {
 		a, err := svc.RemoveAccount()

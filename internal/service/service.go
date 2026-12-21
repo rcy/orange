@@ -34,6 +34,7 @@ import (
 	"orange/internal/domain"
 	"orange/internal/gitutil"
 	"orange/internal/remote"
+	"orange/internal/tangled"
 	"orange/internal/workflow"
 )
 
@@ -62,6 +63,7 @@ type Service struct {
 
 	idx *index
 	hub *hub // live events, for Subscribe
+	tg  tangledSession
 }
 
 // Open locks home (creating it if needed), opens its store, and rebuilds the
@@ -93,6 +95,7 @@ func Open(home string) (*Service, error) {
 		accts: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewAccount(id) }),
 		idx:   newIndex(wf, filepath.Join(home, "repos")),
 		hub:   &hub{subs: map[chan Record]bool{}},
+		tg:    tangledSession{login: tangled.Login},
 	}
 	if err := st.ReplayFrom(0, s.idx.Publish); err != nil {
 		s.Close()

@@ -24,6 +24,23 @@ type AccountAdded struct {
 	KeyFile     string `json:"key_file"`
 }
 
+// AccountSignedIn: orange signed in to the account (with an app password
+// kept, like the key, outside the log): DID is the account's, PDS its
+// server. The DID is how orange recognizes the account on the forge (an
+// issue assigned to it, its own comments).
+type AccountSignedIn struct {
+	DID string `json:"did"`
+	PDS string `json:"pds"`
+}
+
+// SignInAccount records a sign-in.
+type SignInAccount struct {
+	ID       uuid.UUID
+	DID, PDS string
+}
+
+func (c SignInAccount) AggregateID() uuid.UUID { return c.ID }
+
 // AccountRemoved: orange no longer acts as the account (its key is
 // deleted); it uses git's defaults until it has another.
 type AccountRemoved struct{}
@@ -53,6 +70,15 @@ type Account struct {
 func NewAccount(id uuid.UUID) *Account { return &Account{ID: id} }
 
 func (a *Account) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
+	if c, ok := cmd.(SignInAccount); ok {
+		if !a.Added || a.Removed {
+			return nil, fmt.Errorf("account %s: %w", c.ID, ErrNotFound)
+		}
+		if c.DID == "" {
+			return nil, fmt.Errorf("a sign-in needs the account's DID: %w", ErrInvalid)
+		}
+		return []evoke.Event{AccountSignedIn{DID: c.DID, PDS: c.PDS}}, nil
+	}
 	if c, ok := cmd.(RemoveAccount); ok {
 		if !a.Added || a.Removed {
 			return nil, fmt.Errorf("account %s: %w", c.ID, ErrNotFound)
@@ -76,6 +102,7 @@ func (a *Account) Apply(e evoke.Event) error {
 	switch e.(type) {
 	case AccountAdded:
 		a.Added = true
+	case AccountSignedIn:
 	case AccountRemoved:
 		a.Removed = true
 	default:

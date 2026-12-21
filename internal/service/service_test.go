@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"orange/internal/domain"
 	"orange/internal/gitutil"
 	"orange/internal/remote"
+	"orange/internal/tangled"
 )
 
 var (
@@ -42,7 +44,7 @@ func bareRemote(t *testing.T, branch string) string {
 }
 
 // tangled is a repo named like a Tangled one, served from a local remote.
-func tangled(t *testing.T) remote.Remote {
+func tangledRemote(t *testing.T) remote.Remote {
 	return remote.Remote{Name: "rcy.sh/test", Forge: remote.Tangled, URL: bareRemote(t, "main")}
 }
 
@@ -82,7 +84,7 @@ func TestLock(t *testing.T) {
 func TestRepos(t *testing.T) {
 	s := open(t, t.TempDir())
 	defer s.Close()
-	tr := tangled(t)
+	tr := tangledRemote(t)
 	repo, clone, err := s.AddRepo(tr, "", "go test ./...")
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +157,7 @@ func TestItems(t *testing.T) {
 	if _, err := s.CreateItem("rcy.sh/test", "x", "", me); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("item in unknown repo: %v, want ErrNotFound", err)
 	}
-	addRepo(t, s, tangled(t))
+	addRepo(t, s, tangledRemote(t))
 	addRepo(t, s, remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "main")})
 
 	a, err := s.CreateItem("rcy.sh/test", "  Add dark mode!  ", "Use CSS vars.", me)
@@ -216,7 +218,7 @@ func TestItems(t *testing.T) {
 func TestReplay(t *testing.T) {
 	home := t.TempDir()
 	s := open(t, home)
-	addRepo(t, s, tangled(t))
+	addRepo(t, s, tangledRemote(t))
 	s.CreateItem("rcy.sh/test", "One", "body", me)
 	s.Fire("rcy.sh/test", 1, "start", me, "", nil)
 	s.Fire("rcy.sh/test", 1, "start", engine, "plan", nil)
@@ -244,7 +246,7 @@ func TestReplay(t *testing.T) {
 func TestMarkdown(t *testing.T) {
 	s := open(t, t.TempDir())
 	defer s.Close()
-	addRepo(t, s, tangled(t))
+	addRepo(t, s, tangledRemote(t))
 	s.CreateItem("rcy.sh/test", "Dark mode", "Add a toggle.", me)
 	s.Fire("rcy.sh/test", 1, "start", me, "", &domain.Section{Kind: "feedback", Body: "Keep it small."})
 	it, err := s.Fire("rcy.sh/test", 1, "start", engine, "", nil)
@@ -268,7 +270,7 @@ func TestMarkdown(t *testing.T) {
 func TestRuns(t *testing.T) {
 	home := t.TempDir()
 	s := open(t, home)
-	addRepo(t, s, tangled(t))
+	addRepo(t, s, tangledRemote(t))
 	it, _ := s.CreateItem("rcy.sh/test", "Run me", "body", me)
 
 	if _, err := s.StartRun(it.ID, "plan", "p", "in", nil, "", me); !errors.Is(err, domain.ErrNotAllowed) {
@@ -416,7 +418,7 @@ func TestAccount(t *testing.T) {
 
 	// Every repo acts as the account: only its key is offered, no
 	// credential helper is asked, and commits are by it.
-	r, clone, err := s.AddRepo(tangled(t), "", "")
+	r, clone, err := s.AddRepo(tangledRemote(t), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -487,4 +489,76 @@ func TestAccount(t *testing.T) {
 	if got, ok := s.Account(); !ok || got.Handle != "orange.rcy.sh" {
 		t.Errorf("after replay = %+v, %v", got, ok)
 	}
+}
+
+// fakeLogin signs in as any handle with password "right", as did:plc:bot.
+func fakeLogin(logins *int) func(ctx context.Context, handle, password string) (*tangled.Client, error) {
+	return func(ctx context.Context, handle, password string) (*tangled.Client, error) {
+		*logins++
+		if password != "right" {
+			return nil, errors.New("AuthenticationRequired: Invalid identifier or password")
+		}
+		c := tangled.New("http://bobbin.invalid")
+		c.DID, c.PDS = "did:plc:bot", "https://pds.example"
+		return c, nil
+	}
+}
+
+func TestAccountLogin(t *testing.T) {
+	home := t.TempDir()
+	s := open(t, home)
+	logins := 0
+	s.tg.login = fakeLogin(&logins)
+	if _, err := s.Tangled(context.Background()); !errors.Is(err, ErrNotSignedIn) {
+		t.Errorf("Tangled before login: %v, want ErrNotSignedIn", err)
+	}
+	if a, _ := s.Account(); a.SignedIn || a.DID != "" {
+		t.Errorf("signed in already: %+v", a)
+	}
+	if _, err := s.AccountLogin(context.Background(), "wrong"); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("wrong password: %v, want ErrInvalid", err)
+	}
+	a, err := s.AccountLogin(context.Background(), " right\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.SignedIn || a.DID != "did:plc:bot" || a.PDS != "https://pds.example" {
+		t.Errorf("after login: %+v", a)
+	}
+	pw := passwordFile(a)
+	if fi, err := os.Stat(pw); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("password file: %v, %v", fi, err)
+	}
+	db, _ := os.ReadFile(filepath.Join(home, "orange.db"))
+	wal, _ := os.ReadFile(filepath.Join(home, "orange.db-wal"))
+	if strings.Contains(string(db)+string(wal), "right") {
+		t.Error("the app password is in the store")
+	}
+	// The session is reused, and made again from the kept password after
+	// a restart.
+	c1, _ := s.Tangled(context.Background())
+	c2, _ := s.Tangled(context.Background())
+	if c1 != c2 || logins != 2 {
+		t.Errorf("session not reused: %d logins", logins)
+	}
+	s.Close()
+	s = open(t, home)
+	s.tg.login = fakeLogin(&logins)
+	if a, _ := s.Account(); !a.SignedIn || a.DID != "did:plc:bot" {
+		t.Errorf("after replay: %+v", a)
+	}
+	if c, err := s.Tangled(context.Background()); err != nil || c.DID != "did:plc:bot" || logins != 3 {
+		t.Errorf("sign-in from the kept password: %v, %d logins", err, logins)
+	}
+	// Removing the account removes the password and the session.
+	if _, err := s.RemoveAccount(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(pw); !os.IsNotExist(err) {
+		t.Errorf("password still there: %v", err)
+	}
+	if _, err := s.Tangled(context.Background()); !errors.Is(err, ErrNoAccount) {
+		t.Errorf("Tangled after removal: %v, want ErrNoAccount", err)
+	}
+	s.Close()
 }

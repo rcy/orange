@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,8 @@ import (
 	"orange/internal/remote"
 	"orange/internal/service"
 	"orange/internal/transcript"
+
+	"golang.org/x/term"
 )
 
 // home is the service's home: $ORANGE_HOME, else ~/.local/state/orange.
@@ -158,10 +161,10 @@ func indentText(s, prefix string) string {
 	return strings.Join(lines, "\n")
 }
 
-// runAccount is `orange account [add|remove|check]`: the identity this orange
+// runAccount is `orange account [add|login|remove|check]`: the identity this orange
 // instance acts as on the forge, for every repo.
 func runAccount(args []string) {
-	usage := "usage:\n  orange account                 show it\n  orange account add <handle> [-forge tangled]\n  orange account remove\n  orange account check [-repo r]"
+	usage := "usage:\n  orange account                 show it\n  orange account add <handle> [-forge tangled]\n  orange account login [-stdin]\n  orange account remove\n  orange account check [-repo r]"
 	c := client.New(home())
 	if len(args) == 0 {
 		a, err := c.Account()
@@ -173,6 +176,11 @@ func runAccount(args []string) {
 		check(err)
 		fmt.Printf("orange acts as %s (%s), for every repo\n  key:     %s\n  public:  %s\n  file:    %s\n",
 			a.Handle, a.Forge, a.Fingerprint, a.PublicKey, a.KeyFile)
+		if a.SignedIn {
+			fmt.Printf("  signed in: %s on %s\n", a.DID, a.PDS)
+		} else {
+			fmt.Printf("  signed in: no; orange can push, but not act on the forge (issues, comments) until: orange account login\n")
+		}
 		return
 	}
 	switch args[0] {
@@ -193,6 +201,31 @@ func runAccount(args []string) {
 			fmt.Printf("Publish the key above on the %s account %s.\n", a.Forge, a.Handle)
 		}
 		fmt.Println("Then check that the forge accepts it: orange account check")
+	case "login":
+		fs := flag.NewFlagSet("orange account login", flag.ExitOnError)
+		stdin := fs.Bool("stdin", false, "read the app password from stdin instead of prompting")
+		if len(parse(fs, args[1:])) != 0 {
+			fatalf("%s", usage)
+		}
+		a, err := c.Account()
+		check(err)
+		var password string
+		if *stdin || !term.IsTerminal(int(os.Stdin.Fd())) {
+			line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+			if err != nil && line == "" {
+				fatalf("no app password on stdin")
+			}
+			password = line
+		} else {
+			fmt.Fprintf(os.Stderr, "App password for %s (make one in the account's settings on its PDS): ", a.Handle)
+			b, err := term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Fprintln(os.Stderr)
+			check(err)
+			password = string(b)
+		}
+		a, err = c.AccountLogin(password)
+		check(err)
+		fmt.Printf("signed in to %s: %s on %s\nThe app password is kept in orange's home (0600) for it to sign in with; orange account remove deletes it.\n", a.Handle, a.DID, a.PDS)
 	case "remove":
 		if len(args) != 1 {
 			fatalf("%s", usage)
