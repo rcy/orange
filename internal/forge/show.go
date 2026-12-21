@@ -128,7 +128,7 @@ type post struct {
 
 // posts are what orange says on the issue about an item: its plan,
 // blocked notes, the implemented summary and the merge, and short notices
-// when it starts planning or coding. Nothing that came from Tangled is
+// when it starts planning. Nothing that came from Tangled is
 // said back.
 func posts(it service.Item) []post {
 	var out []post
@@ -163,12 +163,8 @@ func posts(it service.Item) []post {
 		if h.Actor.Kind != domain.KindEngine {
 			continue
 		}
-		key := fmt.Sprintf("move-%d", h.Seq)
-		switch h.To {
-		case "planning":
-			out = append(out, post{key, "orange is planning this.", h.Seq})
-		case "coding":
-			out = append(out, post{key, "orange is coding this.", h.Seq})
+		if h.To == "planning" {
+			out = append(out, post{fmt.Sprintf("move-%d", h.Seq), "orange is planning this.", h.Seq})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })

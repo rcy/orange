@@ -513,8 +513,8 @@ func TestPostsOnce(t *testing.T) {
 	if blocked != 1 {
 		t.Errorf("the blocked note was posted %d times", blocked)
 	}
-	if !strings.Contains(strings.Join(f.tw.botPosts(), "\n"), "orange is coding this.") {
-		t.Error("no coding notice")
+	if strings.Contains(strings.Join(f.tw.botPosts(), "\n"), "coding this") {
+		t.Error("a coding notice was posted")
 	}
 }
 
