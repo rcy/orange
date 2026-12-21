@@ -371,11 +371,11 @@ func TestAccount(t *testing.T) {
 		t.Fatalf("before the account: %+v, %v", clone, err)
 	}
 
-	a, err := s.AddAccount("@orange.rcy.sh", "", "", "")
+	a, err := s.AddAccount("@orange.rcy.sh", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Handle != "orange.rcy.sh" || a.Forge != remote.Tangled || a.Name != "orange" || a.Email != "orange@orange.rcy.sh" ||
+	if a.Handle != "orange.rcy.sh" || a.Forge != remote.Tangled ||
 		!strings.HasPrefix(a.PublicKey, "ssh-ed25519 ") || !strings.HasPrefix(a.Fingerprint, "SHA256:") {
 		t.Errorf("account = %+v", a)
 	}
@@ -385,7 +385,7 @@ func TestAccount(t *testing.T) {
 	if fi, _ := os.Stat(filepath.Dir(a.KeyFile)); fi.Mode().Perm() != 0o700 {
 		t.Errorf("key dir mode %v", fi.Mode().Perm())
 	}
-	if _, err := s.AddAccount("other.rcy.sh", "", "", ""); !errors.Is(err, domain.ErrExists) {
+	if _, err := s.AddAccount("other.rcy.sh", ""); !errors.Is(err, domain.ErrExists) {
 		t.Errorf("a second account: %v, want ErrExists", err)
 	}
 	// The private key is never in the log.
@@ -411,7 +411,8 @@ func TestAccount(t *testing.T) {
 		if !strings.Contains(ssh, a.KeyFile) || !strings.Contains(ssh, "IdentitiesOnly=yes") || !strings.Contains(ssh, "IdentityAgent=none") {
 			t.Errorf("%s: core.sshCommand = %q", dir, ssh)
 		}
-		if gitConfig(t, dir, "user.name") != "orange" || gitConfig(t, dir, "user.email") != "orange@orange.rcy.sh" {
+		// Commits by the handle, never by whoever runs orange.
+		if gitConfig(t, dir, "user.name") != "orange.rcy.sh" || gitConfig(t, dir, "user.email") != "orange.rcy.sh" {
 			t.Errorf("%s: commit identity not set", dir)
 		}
 	}
@@ -422,14 +423,6 @@ func TestAccount(t *testing.T) {
 		t.Errorf("push check for app = %+v, %v", checks, err)
 	}
 
-	// The identity follows the account's fields, everywhere.
-	if _, err := s.SetAccountField("email", "bot@rcy.sh"); err != nil {
-		t.Fatal(err)
-	}
-	if gitConfig(t, before.Dir, "user.email") != "bot@rcy.sh" || gitConfig(t, r.Dir, "user.email") != "bot@rcy.sh" {
-		t.Error("new email not applied to every clone")
-	}
-
 	// Reopening re-applies config edited by hand.
 	exec.Command("git", "-C", r.Dir, "config", "--unset", "core.sshCommand").Run()
 	s.Close()
@@ -438,7 +431,7 @@ func TestAccount(t *testing.T) {
 	if gitConfig(t, r.Dir, "core.sshCommand") == "" {
 		t.Error("config not re-applied on Open")
 	}
-	if got, ok := s.Account(); !ok || got.Email != "bot@rcy.sh" {
+	if got, ok := s.Account(); !ok || got.Handle != "orange.rcy.sh" {
 		t.Errorf("account after replay = %+v, %v", got, ok)
 	}
 }

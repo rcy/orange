@@ -153,12 +153,6 @@ func (c *Client) AddAccount(req api.AccountRequest) (service.Account, error) {
 	return out, c.do("POST", "/account", req, &out)
 }
 
-// SetAccountField sets the account's commit name or email.
-func (c *Client) SetAccountField(key, value string) (service.Account, error) {
-	var out service.Account
-	return out, c.do("POST", "/account/set", api.AccountSetRequest{Key: key, Value: value}, &out)
-}
-
 // CheckPush has the service check whether it may push to repo's remote,
 // or every repo's if repo is "".
 func (c *Client) CheckPush(repo string) ([]service.PushCheck, error) {

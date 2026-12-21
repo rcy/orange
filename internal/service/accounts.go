@@ -18,24 +18,17 @@ import (
 
 // AddAccount gives this orange instance its identity: it makes an SSH key
 // in keys/<handle>/ in the home, records the account with the key's public
-// half, and applies it to every repo's clone. name and email are what its
-// commits are authored as (defaults: "orange", orange@<handle>). Publish
-// the public key on the account (on Tangled: its Settings → Keys) so the
-// forge accepts orange's pushes as that account. An instance has one
-// account; the private key stays on disk, never in the log.
-func (s *Service) AddAccount(handle, forge, name, email string) (Account, error) {
+// half, and applies it to every repo's clone. Publish the public key on the
+// account (on Tangled: its Settings → Keys) so the forge accepts orange's
+// pushes as that account. An instance has one account; the private key
+// stays on disk, never in the log.
+func (s *Service) AddAccount(handle, forge string) (Account, error) {
 	handle = strings.TrimPrefix(strings.TrimSpace(handle), "@")
 	if handle == "" || strings.ContainsAny(handle, "/ \t") {
 		return Account{}, fmt.Errorf("%q is not an account handle: %w", handle, domain.ErrInvalid)
 	}
 	if forge == "" {
 		forge = remote.Tangled
-	}
-	if name == "" {
-		name = "orange"
-	}
-	if email == "" {
-		email = "orange@" + handle
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -66,7 +59,7 @@ func (s *Service) AddAccount(handle, forge, name, email string) (Account, error)
 		return Account{}, errors.New("ssh-keygen -l: no fingerprint")
 	}
 	cmd := domain.AddAccount{ID: uuid.New(), Handle: handle, Forge: forge, PublicKey: strings.TrimSpace(string(pub)),
-		Fingerprint: fingerprint[1], KeyFile: key, Name: name, Email: email}
+		Fingerprint: fingerprint[1], KeyFile: key}
 	if err := s.accts.Handle(cmd); err != nil {
 		os.RemoveAll(dir) // the key just made; nothing uses it yet
 		return Account{}, clean(err)
@@ -74,23 +67,6 @@ func (s *Service) AddAccount(handle, forge, name, email string) (Account, error)
 	log.Printf("orange acts as %s on %s: key %s at %s", handle, forge, fingerprint[1], key)
 	s.applyAllRepoGit()
 	a, _ := s.idx.account()
-	return a, nil
-}
-
-// SetAccountField sets one of domain.AccountFields (the commit identity),
-// and updates every repo's clone.
-func (s *Service) SetAccountField(key, value string) (Account, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, ok := s.idx.account()
-	if !ok {
-		return Account{}, fmt.Errorf("orange has no account (orange account add <handle>): %w", domain.ErrNotFound)
-	}
-	if err := s.accts.Handle(domain.SetAccountField{ID: a.ID, Key: key, Value: value}); err != nil {
-		return Account{}, clean(err)
-	}
-	s.applyAllRepoGit()
-	a, _ = s.idx.account()
 	return a, nil
 }
 
@@ -107,8 +83,11 @@ func (s *Service) applyAllRepoGit() {
 }
 
 // applyRepoGit makes the repo's clone (and so all its worktrees) act as
-// orange's account: every fetch and push offers only the account's key,
-// and commits are authored as it. With no account, git uses its defaults.
+// orange's account: every fetch and push offers only the account's key.
+// Git needs an author for every commit and would otherwise take yours
+// (your global user.name and user.email), so commits are authored as the
+// handle; who pushed is what the key says. With no account, git uses its
+// defaults.
 func (s *Service) applyRepoGit(r Repo) error {
 	if _, err := os.Stat(r.Dir); err != nil {
 		return err
@@ -124,8 +103,8 @@ func (s *Service) applyRepoGit(r Repo) error {
 	}
 	for key, value := range map[string]string{
 		"core.sshCommand": gitutil.SSHCommand(a.KeyFile),
-		"user.name":       a.Name,
-		"user.email":      a.Email,
+		"user.name":       a.Handle,
+		"user.email":      a.Handle,
 	} {
 		if err := gitutil.SetConfig(r.Dir, key, value); err != nil {
 			return err

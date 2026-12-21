@@ -180,19 +180,7 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		return nil
 	case domain.AccountAdded:
 		x.accts[rec.AggregateID] = &Account{ID: rec.AggregateID, Handle: e.Handle, Forge: e.Forge, PublicKey: e.PublicKey,
-			Fingerprint: e.Fingerprint, KeyFile: e.KeyFile, Name: e.Name, Email: e.Email}
-		return nil
-	case domain.AccountFieldSet:
-		a, ok := x.accts[rec.AggregateID]
-		if !ok {
-			return fmt.Errorf("unknown account %s", rec.AggregateID)
-		}
-		switch e.Key {
-		case "name":
-			a.Name = e.Value
-		case "email":
-			a.Email = e.Value
-		}
+			Fingerprint: e.Fingerprint, KeyFile: e.KeyFile}
 		return nil
 	case domain.RepoPromptSet:
 		r, ok := x.repos[rec.AggregateID]
@@ -432,8 +420,6 @@ type Account struct {
 	PublicKey   string    `json:"public_key"`
 	Fingerprint string    `json:"fingerprint"`
 	KeyFile     string    `json:"key_file"`
-	Name        string    `json:"name"` // commits are authored as Name <Email>
-	Email       string    `json:"email"`
 }
 
 // account returns the instance's account, if it has one.

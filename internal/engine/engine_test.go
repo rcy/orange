@@ -344,7 +344,7 @@ func TestStopMidRun(t *testing.T) {
 // as the account, with trailers naming the item, the run and who asked.
 func TestCommitIdentity(t *testing.T) {
 	w := newWorld(t)
-	if _, err := w.svc.AddAccount("orange.example", "git", "orange", "bot@example.org"); err != nil {
+	if _, err := w.svc.AddAccount("orange.example", "git"); err != nil {
 		t.Fatal(err)
 	}
 	// The world sets GIT_AUTHOR_* for its own commits; they'd override the
@@ -355,7 +355,7 @@ func TestCommitIdentity(t *testing.T) {
 	it := w.coded(t, "Add b")
 	got := git(t, "", "--git-dir", w.remote, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%B", it.Branch.HeadSHA)
 	parts := strings.SplitN(got, "|", 3)
-	if parts[0] != "orange <bot@example.org>" || parts[1] != "orange <bot@example.org>" {
+	if parts[0] != "orange.example <orange.example>" || parts[1] != "orange.example <orange.example>" {
 		t.Errorf("author|committer = %s|%s", parts[0], parts[1])
 	}
 	run := it.Runs[len(it.Runs)-1].ID.String()[:8]

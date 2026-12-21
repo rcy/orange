@@ -18,9 +18,7 @@
 //	                             text: back to the default)
 //	GET  /account                the account orange acts as (404 if none)
 //	POST /account                give orange its account, with a new SSH key:
-//	                             {"handle", "forge"?, "name"?, "email"?}; replies
-//	                             with its public key
-//	POST /account/set            {"key", "value"}: its commit name or email
+//	                             {"handle", "forge"?}; replies with its public key
 //	POST /account/check          can orange push? {"repo"?}: a dry-run push from
 //	                             each repo (or repo)
 //	GET  /runs/{id}              an agent run's transcript (id, or its first 8+
@@ -118,14 +116,6 @@ type PromptRequest struct {
 type AccountRequest struct {
 	Handle string `json:"handle"`
 	Forge  string `json:"forge,omitempty"`
-	Name   string `json:"name,omitempty"`
-	Email  string `json:"email,omitempty"`
-}
-
-// AccountSetRequest is the body of POST /account/set.
-type AccountSetRequest struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
 }
 
 // AccountCheckRequest is the body of POST /account/check.
@@ -158,24 +148,12 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		a, err := svc.AddAccount(req.Handle, req.Forge, req.Name, req.Email)
+		a, err := svc.AddAccount(req.Handle, req.Forge)
 		if err != nil {
 			fail(w, err)
 			return
 		}
 		reply(w, http.StatusCreated, a)
-	})
-	mux.HandleFunc("POST /account/set", func(w http.ResponseWriter, r *http.Request) {
-		var req AccountSetRequest
-		if !decode(w, r, &req) {
-			return
-		}
-		a, err := svc.SetAccountField(req.Key, req.Value)
-		if err != nil {
-			fail(w, err)
-			return
-		}
-		reply(w, http.StatusOK, a)
 	})
 	mux.HandleFunc("POST /account/check", func(w http.ResponseWriter, r *http.Request) {
 		var req AccountCheckRequest

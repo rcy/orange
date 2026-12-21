@@ -134,7 +134,7 @@ func runInit(args []string) {
 		fmt.Printf("  test:    none yet; set one with: orange set -repo %s test \"<command>\"\n", res.Repo.Name)
 	}
 	if res.Clone.Account != "" {
-		fmt.Printf("  acts as: %s (its key only; commits are by it)\n", res.Clone.Account)
+		fmt.Printf("  acts as: %s (pushes with its key only)\n", res.Clone.Account)
 	} else {
 		fmt.Printf("  acts as: no account; git uses your own credentials (orange account add <handle> to give orange its own)\n")
 	}
@@ -156,10 +156,10 @@ func indentText(s, prefix string) string {
 	return strings.Join(lines, "\n")
 }
 
-// runAccount is `orange account [add|set|check]`: the identity this orange
+// runAccount is `orange account [add|check]`: the identity this orange
 // instance acts as on the forge, for every repo.
 func runAccount(args []string) {
-	usage := "usage:\n  orange account                 show it\n  orange account add <handle> [-forge tangled] [-name orange] [-email orange@<handle>]\n  orange account set name|email <value>\n  orange account check [-repo r]"
+	usage := "usage:\n  orange account                 show it\n  orange account add <handle> [-forge tangled]\n  orange account check [-repo r]"
 	c := client.New(home())
 	if len(args) == 0 {
 		a, err := c.Account()
@@ -169,24 +169,22 @@ func runAccount(args []string) {
 			return
 		}
 		check(err)
-		fmt.Printf("orange acts as %s (%s), for every repo\n  key:     %s\n  public:  %s\n  file:    %s\n  commits: %s <%s>\n",
-			a.Handle, a.Forge, a.Fingerprint, a.PublicKey, a.KeyFile, a.Name, a.Email)
+		fmt.Printf("orange acts as %s (%s), for every repo\n  key:     %s\n  public:  %s\n  file:    %s\n",
+			a.Handle, a.Forge, a.Fingerprint, a.PublicKey, a.KeyFile)
 		return
 	}
 	switch args[0] {
 	case "add":
 		fs := flag.NewFlagSet("orange account add", flag.ExitOnError)
 		forge := fs.String("forge", "tangled", "the forge the account is on")
-		name := fs.String("name", "", "the name its commits are authored as (default orange)")
-		email := fs.String("email", "", "the email its commits are authored as (default orange@<handle>)")
 		pos := parse(fs, args[1:])
 		if len(pos) != 1 {
 			fatalf("%s", usage)
 		}
-		a, err := c.AddAccount(api.AccountRequest{Handle: pos[0], Forge: *forge, Name: *name, Email: *email})
+		a, err := c.AddAccount(api.AccountRequest{Handle: pos[0], Forge: *forge})
 		check(err)
 		fmt.Printf("orange will act as %s on %s, for every repo, with a new SSH key:\n\n  %s\n\n", a.Handle, a.Forge, a.PublicKey)
-		fmt.Printf("  key file:    %s (stays on this machine)\n  fingerprint: %s\n  commits by:  %s <%s>\n\n", a.KeyFile, a.Fingerprint, a.Name, a.Email)
+		fmt.Printf("  key file:    %s (stays on this machine)\n  fingerprint: %s\n\n", a.KeyFile, a.Fingerprint)
 		if a.Forge == "tangled" {
 			fmt.Printf("Publish the key on the account: sign in to tangled.org as %s, open Settings → Keys, and add the key above.\n", a.Handle)
 		} else {
@@ -217,14 +215,6 @@ func runAccount(args []string) {
 		if failed {
 			os.Exit(1)
 		}
-	case "set":
-		pos := parse(flag.NewFlagSet("orange account set", flag.ExitOnError), args[1:])
-		if len(pos) != 2 {
-			fatalf("%s", usage)
-		}
-		a, err := c.SetAccountField(pos[0], pos[1])
-		check(err)
-		fmt.Printf("%s: commits are by %s <%s>\n", a.Handle, a.Name, a.Email)
 	default:
 		fatalf("%s", usage)
 	}
