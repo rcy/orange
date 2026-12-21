@@ -378,3 +378,21 @@ func TestStartAnEmptyRemote(t *testing.T) {
 		t.Errorf("clone doesn't track origin/main: %q", b)
 	}
 }
+
+func TestAgentEnv(t *testing.T) {
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/agent.sock")
+	t.Setenv("GH_TOKEN", "secret")
+	t.Setenv("GIT_ASKPASS", "/bin/echo")
+	t.Setenv("ANTHROPIC_API_KEY", "keep")
+	env := strings.Join(AgentEnv(), "\n") + "\n"
+	for _, gone := range []string{"SSH_AUTH_SOCK=", "GH_TOKEN=", "GIT_ASKPASS="} {
+		if strings.Contains(env, "\n"+gone) || strings.HasPrefix(env, gone) {
+			t.Errorf("agent env has %s", gone)
+		}
+	}
+	for _, want := range []string{"ANTHROPIC_API_KEY=keep\n", "GIT_SSH_COMMAND=false\n", "GIT_CONFIG_GLOBAL=/dev/null\n", "HOME="} {
+		if !strings.Contains(env, want) {
+			t.Errorf("agent env lacks %q", want)
+		}
+	}
+}

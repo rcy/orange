@@ -103,6 +103,7 @@ func (e *Engine) runPlanner(it service.Item, repo service.Repo) (plan domain.Sec
 		Tools:     tools,
 		InitExtra: []string{structuredOutputTool},
 		Allowed:   allowed,
+		Env:       gitutil.AgentEnv(),
 		MaxTurns:  "40",
 		Extra:     []string{"--json-schema", schema, "--max-budget-usd", e.cfg.Budget},
 	})

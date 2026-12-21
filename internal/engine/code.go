@@ -12,8 +12,9 @@ import (
 	"orange/internal/service"
 )
 
-// The implementer's tools. Bash is limited by permission rules to the
-// item's test command, rm, mv and mkdir; everything else is denied.
+// The implementer's tools. It may run any command but git (orange does the
+// git), in an environment without your credentials (gitutil.AgentEnv).
+// That is not a sandbox: see Later in the roadmap.
 var implementTools = []string{"Read", "Grep", "Glob", "Edit", "Write", "Bash"}
 
 // blocked is a stop that needs a person: the note says why and what to do.
@@ -130,13 +131,15 @@ func (e *Engine) runImplementer(it service.Item, repo service.Repo, wt, branch, 
 		return "", nil, err
 	}
 
-	allowed := []string{"Read", "Grep", "Glob", "Edit", "Write", fmt.Sprintf("Bash(%s:*)", test), "Bash(rm:*)", "Bash(mv:*)", "Bash(mkdir:*)"}
+	allowed := []string{"Read", "Grep", "Glob", "Edit", "Write", "Bash"}
 	rn, ev, runErr := e.startAgent(it, "implement", agent.Run{
 		Dir:       wt,
 		Prompt:    promptFor(repo, "implement") + "\nThe test command for this repository is:\n\n    " + test + "\n",
 		Tools:     implementTools,
 		InitExtra: []string{structuredOutputTool},
 		Allowed:   allowed,
+		Denied:    []string{"Bash(git:*)"},
+		Env:       gitutil.AgentEnv(),
 		MaxTurns:  "150",
 		Extra:     []string{"--json-schema", implementSchema, "--max-budget-usd", e.cfg.Budget},
 	})

@@ -44,10 +44,10 @@ current state rather than starting over.
 
 - Make the code changes, and add or update tests, as the plan describes.
 - Run the test command (given at the end) to check your work, and fix failures.
-- The only shell commands you can run are the test command, and rm, mv and
-  mkdir to delete, move or rename files and create directories inside this
-  worktree. Don't use git: your changes (deletions and renames included) are
-  committed for you when you report "done".
+- You can run shell commands (to add dependencies, generate code, build,
+  and so on), except git: your changes (deletions and renames included) are
+  committed for you when you report "done", and pushed by orange. Work
+  only inside this worktree.
 - Stay within the plan. If you reach a decision the plan doesn't cover, a
   question only a human can answer, or something that stops you (the plan
   doesn't match the code, a missing dependency, a failure you can't fix),

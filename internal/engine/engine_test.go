@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,7 +199,28 @@ func TestCode(t *testing.T) {
 	}
 	if len(it.Runs) != 2 || it.Runs[1].Stage != "implement" || it.Runs[1].Outcome != "done" {
 		t.Errorf("runs = %+v", it.Runs)
+	} // Any command but git.
+	args := w.fake.Args()
+	allowed, denied := after(args, "--allowedTools"), after(args, "--disallowedTools")
+	if !slices.Contains(allowed, "Bash") || !slices.Contains(denied, "Bash(git:*)") || !slices.Contains(denied, "mcp__*") {
+		t.Errorf("implementer rules: allowed %v, denied %v", allowed, denied)
 	}
+}
+
+// after is the values of a variadic flag in args.
+func after(args []string, flag string) []string {
+	var out []string
+	for i, a := range args {
+		if a == flag {
+			for _, v := range args[i+1:] {
+				if strings.HasPrefix(v, "--") {
+					break
+				}
+				out = append(out, v)
+			}
+		}
+	}
+	return out
 }
 
 func TestCodeBlocked(t *testing.T) {

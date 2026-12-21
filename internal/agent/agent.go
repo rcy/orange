@@ -41,6 +41,8 @@ type Run struct {
 	Tools     []string              // built-in tools that may exist (--tools)
 	InitExtra []string              // tools other flags add (e.g. StructuredOutput)
 	Allowed   []string              // --allowedTools permission rules, one per entry
+	Denied    []string              // --disallowedTools rules, besides MCP
+	Env       []string              // the environment; nil for orange's own
 	Extra     []string              // more flags
 	MaxTurns  string
 }
@@ -61,11 +63,14 @@ func (r Run) Start() (*Event, error) {
 		"--restricted",
 		"--tools", strings.Join(r.Tools, ","),
 		"--disallowedTools", "mcp__*",
+	}
+	args = append(args, r.Denied...)
+	args = append(args,
 		"--strict-mcp-config",
 		"--permission-mode", "dontAsk",
 		"--max-turns", r.MaxTurns,
 		"--output-format", "stream-json", "--verbose",
-	}
+	)
 	args = append(args, r.Extra...)
 	// Last, since the flag takes a variable number of values. Separate
 	// values, so a rule like Bash(cmd a,b:*) survives intact.
@@ -76,6 +81,7 @@ func (r Run) Start() (*Event, error) {
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = r.Dir
+	cmd.Env = r.Env
 	cmd.Stderr = os.Stderr
 	// Own process group, so an abort also kills anything claude spawned.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

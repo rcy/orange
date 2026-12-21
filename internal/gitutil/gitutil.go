@@ -214,6 +214,31 @@ var unsafeEnv = []string{
 	"GIT_AUTHOR_", "GIT_COMMITTER_", "GIT_CONFIG_", "GIT_TERMINAL_PROMPT",
 }
 
+// agentUnsafeEnv are credentials beyond git's, kept from agents.
+var agentUnsafeEnv = []string{"SSH_AGENT_PID", "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITLAB_TOKEN", "GIT_TOKEN", "TANGLED_"}
+
+// AgentEnv is the environment agents run in: orange's own (so claude
+// finds its login), without anything that would let a command act as you
+// or as orange on a remote: no SSH agent, askpass, credential helpers,
+// git identity or forge tokens. git there can't use SSH at all, and reads
+// no global or system config (so no credential helper); orange does all
+// the git that reaches a remote. Files in your home (~/.ssh keys) are
+// still readable: that needs a sandbox.
+func AgentEnv() []string {
+	var env []string
+outer:
+	for _, kv := range safeEnv() {
+		name, _, _ := strings.Cut(kv, "=")
+		for _, u := range agentUnsafeEnv {
+			if name == u || strings.HasSuffix(u, "_") && strings.HasPrefix(name, u) {
+				continue outer
+			}
+		}
+		env = append(env, kv)
+	}
+	return append(env, "GIT_SSH_COMMAND=false", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+}
+
 func safeEnv() []string {
 	var env []string
 outer:
