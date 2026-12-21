@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"orange/internal/domain"
@@ -130,7 +132,10 @@ type post struct {
 // blocked notes, the implemented summary and the merge, and short notices
 // when it starts planning. Nothing that came from Tangled is
 // said back.
-func posts(it service.Item) []post {
+//
+// links gives the URLs of the issues and pull requests orange knows, by
+// number: orange's own notes link the ones they name.
+func posts(it service.Item, links map[int]string) []post {
 	var out []post
 	for i, s := range it.Sections {
 		if s.Actor.Source == "tangled" {
@@ -153,11 +158,11 @@ func posts(it service.Item) []post {
 		case "split":
 			out = append(out, post{key, "### Split\n\n" + s.Body + "\n\n`/approve` to have orange do it in these steps, one at a time (each its own issue), or `/revise <feedback>` for another plan.", s.Seq})
 		case "steps":
-			out = append(out, post{key, s.Body, s.Seq})
+			out = append(out, post{key, linkNumbers(s.Body, links), s.Seq})
 		}
 	}
 	if it.Pull != nil {
-		out = append(out, post{"pull", fmt.Sprintf("Pull request #%d is up for review. Merge it to finish; for changes, comment (on its lines too), then `/revise` (here or on the pull request).", tangled.Number(it.Pull.Ref)), it.Pull.Seq})
+		out = append(out, post{"pull", fmt.Sprintf("Pull request [#%d]("+it.Pull.URL+") is up for review. Merge it to finish; for changes, comment (on its lines too), then `/revise` (here or on the pull request).", tangled.Number(it.Pull.Ref)), it.Pull.Seq})
 	}
 	for _, h := range it.History {
 		if h.Actor.Kind != domain.KindEngine {
@@ -171,6 +176,36 @@ func posts(it service.Item) []post {
 	return out
 }
 
+var number = regexp.MustCompile(`(^|[\s(,])#(\d+)\b`)
+
+// linkNumbers makes each #N in text that links has a URL for a link to it
+// (Tangled links only mentions it records itself, not a bare #N).
+func linkNumbers(text string, links map[int]string) string {
+	return number.ReplaceAllStringFunc(text, func(m string) string {
+		sub := number.FindStringSubmatch(m)
+		n, _ := strconv.Atoi(sub[2])
+		if u := links[n]; u != "" {
+			return sub[1] + "[#" + sub[2] + "](" + u + ")"
+		}
+		return m
+	})
+}
+
+// links are the URLs of the repo's issues and pull requests orange knows,
+// by number.
+func (p *Poller) links(repo string) map[int]string {
+	out := map[int]string{}
+	for _, it := range p.svc.Items(service.Filter{Repo: repo}) {
+		if it.Link != nil && it.Link.URL != "" {
+			out[it.Number] = it.Link.URL
+		}
+		if it.Pull != nil && it.Pull.URL != "" {
+			out[tangled.Number(it.Pull.Ref)] = it.Pull.URL
+		}
+	}
+	return out
+}
+
 // marker is hidden in each post, so orange can tell a post it made from
 // one it didn't (if it stopped after posting, before recording it).
 func marker(key string) string { return "<!-- orange:" + key + " -->" }
@@ -180,7 +215,7 @@ func marker(key string) string { return "<!-- orange:" + key + " -->" }
 // posting orange looks for its own earlier post of it.
 func (p *Poller) post(ctx context.Context, c *tangled.Client, r service.Repo, tr tangled.Repo, it service.Item, t tangled.TicketView) error {
 	var pending []post
-	for _, ps := range posts(it) {
+	for _, ps := range posts(it, p.links(r.Name)) {
 		if !p.svc.HasRef(it.ID, "post:"+ps.Key) {
 			pending = append(pending, ps)
 		}

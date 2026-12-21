@@ -98,7 +98,7 @@ func TestPullRequests(t *testing.T) {
 	body := v["body"].(map[string]any)["text"].(string)
 	it := f.item(t, 5)
 	if v["targetBranch"] != "main" || pr["author"] != botDID || v["title"].(map[string]any)["text"] != "Add a README" ||
-		!strings.Contains(body, "Added README.md (head1).") || !strings.Contains(body, "For #5.") || !strings.Contains(body, pullMarker(it.ID)) {
+		!strings.Contains(body, "Added README.md (head1).") || !strings.Contains(body, "For [#5](https://tangled.org/"+repoName+"/issues/5).") || !strings.Contains(body, pullMarker(it.ID)) {
 		t.Errorf("pull request = %v", pr)
 	}
 	if it.Pull == nil || it.Pull.Ref != pr["uri"] || !strings.HasSuffix(it.Pull.URL, fmt.Sprintf("/pulls/%d", tangled.Number(pr["uri"].(string)))) {
@@ -107,7 +107,7 @@ func TestPullRequests(t *testing.T) {
 	if got := f.tw.heads(); len(got) != 1 || got[0] != "head1" {
 		t.Errorf("rounds = %v", got)
 	}
-	if posts := strings.Join(f.tw.botPosts(), "\n"); !strings.Contains(posts, fmt.Sprintf("Pull request #%d is up for review", tangled.Number(pr["uri"].(string)))) {
+	if posts := strings.Join(f.tw.botPosts(), "\n"); !strings.Contains(posts, fmt.Sprintf("Pull request [#%d](%s) is up for review", tangled.Number(pr["uri"].(string)), it.Pull.URL)) {
 		t.Errorf("no pull request post on the issue:\n%s", posts)
 	}
 
@@ -175,5 +175,14 @@ func TestPullFollowsAbandon(t *testing.T) {
 	f.p.Step(ctx)
 	if pulls := f.tw.pulls(); len(pulls) != 1 || pulls[0]["state"] != "closed" {
 		t.Errorf("pull requests = %v", pulls)
+	}
+}
+
+func TestLinkNumbers(t *testing.T) {
+	links := map[int]string{2: "https://x/issues/2", 3: "https://x/pulls/3"}
+	got := linkNumbers("Step 1 of 2 is #2. All done: #2, #3, #9; not a#2 or #2x.", links)
+	want := "Step 1 of 2 is [#2](https://x/issues/2). All done: [#2](https://x/issues/2), [#3](https://x/pulls/3), #9; not a#2 or #2x."
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

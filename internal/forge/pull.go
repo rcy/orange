@@ -122,7 +122,11 @@ func pullBody(it service.Item) string {
 			break
 		}
 	}
-	fmt.Fprintf(&b, "For #%d. Merge it to finish; for changes, comment (on lines too), then `/revise` here or on the issue.", it.Number)
+	issue := fmt.Sprintf("#%d", it.Number)
+	if it.Link != nil && it.Link.URL != "" {
+		issue = "[" + issue + "](" + it.Link.URL + ")"
+	}
+	fmt.Fprintf(&b, "For %s. Merge it to finish; for changes, comment (on lines too), then `/revise` here or on the issue.", issue)
 	return b.String()
 }
 
