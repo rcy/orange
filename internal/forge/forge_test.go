@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bluesky-social/indigo/atproto/atclient"
 	"github.com/bluesky-social/indigo/atproto/syntax"
@@ -442,8 +443,9 @@ func TestPostsOnce(t *testing.T) {
 	f.svc.Fire(repoName, 5, "done", engineActor, "planning", &domain.Section{Kind: "plan", Heading: "Plan", Body: "## Summary\n\nAdd README.md."})
 	f.p.Step(context.Background())
 	f.p.Step(context.Background())
+	// In the order things happened: the notice, then the plan.
 	posts := f.tw.botPosts()
-	if len(posts) != 2 || !strings.HasPrefix(posts[0], "### Plan") && !strings.HasPrefix(posts[1], "### Plan") {
+	if len(posts) != 2 || !strings.HasPrefix(posts[0], "orange is planning this.") || !strings.HasPrefix(posts[1], "### Plan") {
 		t.Fatalf("posts = %q", posts)
 	}
 	all := strings.Join(posts, "\n---\n")
@@ -511,4 +513,29 @@ func TestFinishedIssues(t *testing.T) {
 	if it := f.item(t, 6); len(it.History) != 1 {
 		t.Errorf("#6 history = %+v", it.History)
 	}
+}
+
+// TestShowsAtOnce: while running, the poller updates an issue the moment
+// its item moves, not at the next poll.
+func TestShowsAtOnce(t *testing.T) {
+	f := setup(t)
+	f.tw.issue(5, "Add a README", "open", botDID)
+	f.p.Step(context.Background()) // take it in
+	f.p.Interval = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- f.p.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+
+	time.Sleep(200 * time.Millisecond) // Run's own first poll
+	f.svc.Fire(repoName, 5, "start", me, "", nil)
+	f.svc.Fire(repoName, 5, "start", engineActor, "plan", nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := f.tw.labelsOf(5); len(got) == 1 && got[0] == "orange-planning" && strings.Contains(strings.Join(f.tw.botPosts(), "\n"), "orange is planning this.") {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("not shown at once: labels %v, posts %q", f.tw.labelsOf(5), f.tw.botPosts())
 }

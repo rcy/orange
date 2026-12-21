@@ -24,6 +24,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"orange/internal/domain"
 	"orange/internal/remote"
 	"orange/internal/service"
@@ -54,18 +56,85 @@ func New(svc *service.Service, interval time.Duration) *Poller {
 		repos: map[string]tangled.Repo{}, defined: map[string]bool{}, warned: map[string]bool{}}
 }
 
-// Run polls until ctx is done.
+// Run polls Tangled every Interval, until ctx is done. Between polls it
+// follows orange's own events: the moment an item from a Tangled issue
+// moves or gets a section, its issue is brought up to date (label and
+// posts), rather than at the next poll.
 func (p *Poller) Run(ctx context.Context) error {
 	tick := time.NewTicker(p.Interval)
 	defer tick.Stop()
+	events, stop := p.svc.Subscribe()
+	defer func() { stop() }()
+	p.Step(ctx)
 	for {
-		p.Step(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
+			p.Step(ctx)
+		case rec, ok := <-events:
+			if !ok { // fell behind: subscribe again, and catch up by polling
+				events, stop = p.svc.Subscribe()
+				p.Step(ctx)
+				continue
+			}
+			// Take every event already waiting, then show each item once.
+			changed := map[uuid.UUID]bool{}
+			for more := true; more; {
+				if rec.Type == "Transitioned" || rec.Type == "SectionAppended" {
+					changed[rec.AggregateID] = true
+				}
+				select {
+				case rec, more = <-events:
+				default:
+					more = false
+				}
+			}
+			for id := range changed {
+				p.showItem(ctx, id)
+			}
 		}
 	}
+}
+
+// showItem brings the issue of item id up to date now, reading the issue
+// from its knot (which has it at once; bobbin's listings can lag).
+func (p *Poller) showItem(ctx context.Context, id uuid.UUID) {
+	it, err := p.svc.ItemByID(id)
+	if err != nil || it.Link == nil {
+		return
+	}
+	r, err := p.svc.Repo(it.Repo)
+	if err != nil || r.Forge != remote.Tangled {
+		return
+	}
+	c, err := p.Client(ctx)
+	if err != nil {
+		return // the next poll says why
+	}
+	tr, err := p.repo(ctx, c, r)
+	if err != nil {
+		p.Log.Printf("%s: %v", r.Name, err)
+		return
+	}
+	t, err := c.Ticket(ctx, tr, it.Link.Ref)
+	if err != nil {
+		p.Log.Printf("%s#%d: reading its issue: %v", r.Name, it.Number, err)
+		return
+	}
+	p.show(ctx, c, r, tr, it, t)
+}
+
+// repo is r on Tangled, looked up once.
+func (p *Poller) repo(ctx context.Context, c *tangled.Client, r service.Repo) (tangled.Repo, error) {
+	if tr, ok := p.repos[r.Name]; ok {
+		return tr, nil
+	}
+	tr, err := c.Repo(ctx, r.Name)
+	if err == nil {
+		p.repos[r.Name] = tr
+	}
+	return tr, err
 }
 
 // Step polls every Tangled repo once.
@@ -114,13 +183,9 @@ func (p *Poller) once(key, format string, args ...any) {
 
 // syncRepo takes in one repo's issues and their comments.
 func (p *Poller) syncRepo(ctx context.Context, c *tangled.Client, r service.Repo) error {
-	tr, ok := p.repos[r.Name]
-	if !ok {
-		var err error
-		if tr, err = c.Repo(ctx, r.Name); err != nil {
-			return err
-		}
-		p.repos[r.Name] = tr
+	tr, err := p.repo(ctx, c, r)
+	if err != nil {
+		return err
 	}
 	// Who may act: the owner and collaborators, not orange itself.
 	allowed := map[string]bool{tr.Owner: true}

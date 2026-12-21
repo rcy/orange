@@ -240,6 +240,27 @@ func (c *Client) Tickets(ctx context.Context, r Repo, state string) ([]TicketVie
 	return pages[TicketView](ctx, c, "org.tangled.repo.listIssues", params)
 }
 
+// Ticket reads one ticket from its repo's knot, which has it the moment
+// it's written (bobbin's listings can lag).
+func (c *Client) Ticket(ctx context.Context, r Repo, uri string) (TicketView, error) {
+	u, err := syntax.ParseATURI(uri)
+	if err != nil {
+		return TicketView{}, err
+	}
+	var t Ticket
+	ref, found, err := c.getRecord(ctx, r, u.Collection().String(), u.RecordKey().String(), &t)
+	if err != nil {
+		return TicketView{}, err
+	}
+	if !found {
+		return TicketView{}, fmt.Errorf("%s: no such ticket", uri)
+	}
+	if ref.URI == "" {
+		ref.URI = uri
+	}
+	return TicketView{URI: ref.URI, CID: ref.CID, State: t.State, Value: t}, nil
+}
+
 // Comments lists the comments on subject (a ticket's at-uri), oldest first.
 func (c *Client) Comments(ctx context.Context, subject string) ([]CommentView, error) {
 	return pages[CommentView](ctx, c, "org.tangled.feed.listComments", map[string]any{"subject": subject, "order": "asc"})

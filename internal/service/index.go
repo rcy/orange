@@ -97,6 +97,7 @@ type Section struct {
 	domain.Section
 	Actor domain.Actor `json:"actor"`
 	At    time.Time    `json:"at"`
+	Seq   int64        `json:"seq"` // the event that added it, so sections and moves can be put in order
 }
 
 // Change is one transition in an item's history.
@@ -282,7 +283,7 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		it.remember(e.Ref)
 		it.History = append(it.History, Change{Seq: rec.Sequence, At: at, Signal: e.Signal, From: e.From, To: e.To, Actor: e.Actor})
 	case domain.SectionAppended:
-		it.Sections = append(it.Sections, Section{Section: e.Section, Actor: e.Actor, At: at})
+		it.Sections = append(it.Sections, Section{Section: e.Section, Actor: e.Actor, At: at, Seq: rec.Sequence})
 		it.remember(e.Ref)
 	case domain.RefHandled:
 		it.remember(e.Ref)

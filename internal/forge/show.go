@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"orange/internal/domain"
@@ -109,10 +110,12 @@ func (p *Poller) label(ctx context.Context, c *tangled.Client, tr tangled.Repo, 
 }
 
 // A post is something orange says on an item's issue, once: Key names it
-// for good (a section's place, or a move's sequence number).
+// for good (a section's place, or a move's sequence number), and Seq is
+// when it happened, so posts go out in the order things did.
 type post struct {
 	Key  string
 	Text string
+	Seq  int64
 }
 
 // posts are what orange says on the issue about an item: its plan,
@@ -128,17 +131,17 @@ func posts(it service.Item) []post {
 		key := fmt.Sprintf("section-%d", i)
 		switch s.Kind {
 		case "plan":
-			out = append(out, post{key, "### Plan\n\n" + s.Body + "\n\n`/fire approve` to have orange code it, or `/fire revise <feedback>` for another plan."})
+			out = append(out, post{key, "### Plan\n\n" + s.Body + "\n\n`/fire approve` to have orange code it, or `/fire revise <feedback>` for another plan.", s.Seq})
 		case "blocked":
 			next := "`/fire retry` when it's sorted out."
 			if it.State == "code-blocked" || strings.Contains(s.Body, "Questions:") {
 				next = "Answer with `/fire retry <answers>`."
 			}
-			out = append(out, post{key, "### " + s.Heading + "\n\n" + s.Body + "\n\n" + next})
+			out = append(out, post{key, "### " + s.Heading + "\n\n" + s.Body + "\n\n" + next, s.Seq})
 		case "implemented":
-			out = append(out, post{key, "### Implemented\n\n" + s.Body + "\n\n`/fire revise <feedback>` for changes, or merge the branch."})
+			out = append(out, post{key, "### Implemented\n\n" + s.Body + "\n\n`/fire revise <feedback>` for changes, or merge the branch.", s.Seq})
 		case "merged":
-			out = append(out, post{key, "### Merged\n\n" + s.Body})
+			out = append(out, post{key, "### Merged\n\n" + s.Body, s.Seq})
 		}
 	}
 	for _, h := range it.History {
@@ -148,11 +151,12 @@ func posts(it service.Item) []post {
 		key := fmt.Sprintf("move-%d", h.Seq)
 		switch h.To {
 		case "planning":
-			out = append(out, post{key, "orange is planning this."})
+			out = append(out, post{key, "orange is planning this.", h.Seq})
 		case "coding":
-			out = append(out, post{key, "orange is coding this."})
+			out = append(out, post{key, "orange is coding this.", h.Seq})
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
 	return out
 }
 
