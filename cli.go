@@ -97,16 +97,40 @@ func runServe(args []string) {
 		go func() { engineDone <- eng.Run(ctx) }()
 	}
 	pollDone := make(chan error, 1)
+	finish := make(chan struct{})
 	if *noTangled {
 		pollDone <- nil
 	} else {
 		log.Printf("reading Tangled every %s for issues assigned to orange", *tangledEvery)
 		p := forge.New(svc, *tangledEvery)
+		p.Finish = finish
 		go func() { pollDone <- p.Run(ctx) }()
 	}
+	// orange shutdown: no new work; once the run in progress is done and
+	// Tangled shows it, stop.
+	go func() {
+		select {
+		case <-svc.Draining():
+		case <-ctx.Done():
+			return
+		}
+		if running := svc.Running(); len(running) > 0 {
+			log.Printf("shutting down: starting no new work; waiting for %s#%d (%s) to finish", running[0].Repo, running[0].Number, running[0].Stage)
+		} else {
+			log.Print("shutting down: nothing in progress")
+		}
+		err := <-engineDone
+		engineDone <- err
+		close(finish)
+		err = <-pollDone
+		pollDone <- err
+		stop()
+	}()
 	serveErr := api.Serve(ctx, svc)
 	stop() // if the API failed, stop the engine too
-	log.Print("stopping (waiting for any agent run in progress to be stopped)")
+	if !svc.IsDraining() {
+		log.Print("stopping (waiting for any agent run in progress to be stopped)")
+	}
 	<-engineDone
 	<-pollDone
 	if serveErr != nil {
@@ -842,5 +866,21 @@ func runTangled(args []string) {
 	}
 	if failed {
 		os.Exit(1)
+	}
+}
+
+// runShutdown asks the service to stop once the run in progress is done.
+func runShutdown(args []string) {
+	fs := flag.NewFlagSet("orange shutdown", flag.ExitOnError)
+	parse(fs, args)
+	res, err := client.New(home()).Shutdown()
+	check(err)
+	if len(res.Running) == 0 {
+		fmt.Println("orange is stopping: nothing is in progress")
+		return
+	}
+	fmt.Println("orange is stopping once this is done (it starts no new work meanwhile):")
+	for _, r := range res.Running {
+		fmt.Printf("  %s#%d %s: %s, running for %s\n", r.Repo, r.Number, r.Title, r.Stage, time.Since(r.Started).Round(time.Second))
 	}
 }

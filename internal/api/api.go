@@ -310,6 +310,10 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 		}
 		reply(w, http.StatusCreated, it)
 	})
+	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
+		svc.Shutdown()
+		reply(w, http.StatusAccepted, ShutdownReply{Running: svc.Running()})
+	})
 	mux.HandleFunc("POST /fire", func(w http.ResponseWriter, r *http.Request) {
 		var req FireRequest
 		if !decode(w, r, &req) {
@@ -502,4 +506,10 @@ func streamEvents(w http.ResponseWriter, r *http.Request, svc *service.Service, 
 			return
 		}
 	}
+}
+
+// ShutdownReply is what POST /shutdown answers: the agent runs the
+// service waits for before it stops.
+type ShutdownReply struct {
+	Running []service.InProgress `json:"running"`
 }

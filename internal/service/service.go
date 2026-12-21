@@ -66,6 +66,9 @@ type Service struct {
 	idx *index
 	hub *hub // live events, for Subscribe
 	tg  tangledSession
+
+	drainOnce sync.Once
+	drain     chan struct{} // closed when a shutdown is asked for
 }
 
 // Open locks home (creating it if needed), opens its store, and rebuilds the
@@ -87,6 +90,7 @@ func Open(home string) (*Service, error) {
 
 	wf := workflow.Default
 	s := &Service{
+		drain: make(chan struct{}),
 		home:  home,
 		lock:  lock,
 		store: st,

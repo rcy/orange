@@ -206,6 +206,13 @@ func (c *Client) Transcript(ref string) (service.Transcript, error) {
 	return out, c.do("GET", "/runs/"+url.PathEscape(ref), nil, &out)
 }
 
+// Shutdown asks the service to stop once the work in progress is done,
+// and returns the runs it waits for.
+func (c *Client) Shutdown() (api.ShutdownReply, error) {
+	var out api.ShutdownReply
+	return out, c.do("POST", "/shutdown", nil, &out)
+}
+
 // Fire moves an item.
 func (c *Client) Fire(req api.FireRequest) (service.Item, error) {
 	var out service.Item

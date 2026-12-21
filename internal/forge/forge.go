@@ -41,6 +41,9 @@ type Poller struct {
 	Log      *log.Logger
 	// Client is the signed-in Tangled client (default: the service's).
 	Client func(ctx context.Context) (*tangled.Client, error)
+	// Finish, once closed, makes Run do a last poll and return (orange is
+	// shutting down, and the engine is done).
+	Finish <-chan struct{}
 
 	repos   map[string]tangled.Repo // by name, looked up once
 	defined map[string]bool         // repos whose orange labels are defined
@@ -70,6 +73,11 @@ func (p *Poller) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
+			return nil
+		case <-p.Finish:
+			// Shutting down, and the engine is done: bring every issue up to
+			// date once more, then stop.
+			p.Step(ctx)
 			return nil
 		case <-tick.C:
 			p.Step(ctx)

@@ -65,7 +65,8 @@ func New(svc *service.Service, cfg Config) *Engine {
 
 // Run recovers interrupted items, then works until ctx is done: a pass on
 // start, after anything is recorded, and on every interval (which also
-// checks for merged branches).
+// checks for merged branches). Once a shutdown is asked for, it starts no
+// new work, and returns when the run in progress (if any) is done.
 func (e *Engine) Run(ctx context.Context) error {
 	e.Recover()
 	wake := make(chan struct{}, 1)
@@ -74,8 +75,13 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer tick.Stop()
 	e.Step(ctx, true)
 	for {
+		if e.svc.IsDraining() {
+			return nil // Step returns only between runs
+		}
 		select {
 		case <-ctx.Done():
+			return nil
+		case <-e.svc.Draining():
 			return nil
 		case <-wake:
 			e.Step(ctx, false)
@@ -134,8 +140,11 @@ func (e *Engine) Step(ctx context.Context, checkMerges bool) {
 		e.noAccount = false
 	}
 	fetched := map[string]bool{} // repos fetched this step
+	if e.svc.IsDraining() {
+		return // shutting down: no new work
+	}
 	e.splits()
-	for ctx.Err() == nil {
+	for ctx.Err() == nil && !e.svc.IsDraining() {
 		it, ok := e.next()
 		if !ok {
 			break
@@ -163,7 +172,7 @@ func (e *Engine) Step(ctx context.Context, checkMerges bool) {
 	if ctx.Err() == nil {
 		e.cleanupAbandoned(fetched)
 	}
-	if checkMerges && ctx.Err() == nil {
+	if checkMerges && ctx.Err() == nil && !e.svc.IsDraining() {
 		e.checkMerges(fetched)
 	}
 }

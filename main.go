@@ -67,8 +67,10 @@ const usage = `usage: orange <command> [flags]
 
   serve              run the orange service, which plans and codes items with
                      claude, and reads Tangled for issues assigned to orange
-                     (keeps running; Ctrl-C to stop; -budget, -interval,
+                     (keeps running; Ctrl-C to stop now; -budget, -interval,
                      -tangled-interval, -no-engine, -no-tangled)
+  shutdown           stop the service once the agent run in progress is done
+                     (it starts no new work meanwhile)
   init <remote>      register a repo: owner/name on Tangled, or a git URL
                      (-base branch, default the remote's HEAD; -test command).
                      An empty repo gets a first commit on main from orange;
@@ -118,6 +120,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		runServe(args)
+	case "shutdown":
+		runShutdown(args)
 	case "init":
 		runInit(args)
 	case "repos":
