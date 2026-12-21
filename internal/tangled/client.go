@@ -309,8 +309,30 @@ func (c *Client) get(ctx context.Context, method string, params map[string]any, 
 var ErrNotSignedIn = errors.New("not signed in to Tangled (orange account login)")
 
 // Comment writes a comment on subject (a ticket), optionally in reply to
-// another comment, and returns a reference to it.
+// another comment, and returns a reference to it. The knot wants the
+// subject's current version; if subject names an older one (the ticket
+// was edited since it was read, say by a label change), Comment reads the
+// current one and tries again.
 func (c *Client) Comment(ctx context.Context, r Repo, subject StrongRef, replyTo *StrongRef, text string) (StrongRef, error) {
+	ref, err := c.comment(ctx, r, subject, replyTo, text)
+	var ae *atclient.APIError
+	if err == nil || !errors.As(err, &ae) || !strings.Contains(ae.Message, "now has version") {
+		return ref, err
+	}
+	u, perr := syntax.ParseATURI(subject.URI)
+	if perr != nil {
+		return ref, err
+	}
+	var cur map[string]any
+	now, found, gerr := c.getRecord(ctx, r, u.Collection().String(), u.RecordKey().String(), &cur)
+	if gerr != nil || !found || now.CID == "" {
+		return ref, err
+	}
+	subject.CID = now.CID
+	return c.comment(ctx, r, subject, replyTo, text)
+}
+
+func (c *Client) comment(ctx context.Context, r Repo, subject StrongRef, replyTo *StrongRef, text string) (StrongRef, error) {
 	rec := comment{
 		Type:      NSIDComment,
 		Subject:   StrongRef{Type: NSIDStrongRef, URI: subject.URI, CID: subject.CID},

@@ -384,3 +384,37 @@ func TestCollaboratorsAndReplied(t *testing.T) {
 		t.Errorf("cached handle = %q", h)
 	}
 }
+
+// TestCommentOnAMovedSubject: a comment naming an older version of its
+// ticket is refused by the knot; Comment reads the current version and
+// tries again.
+func TestCommentOnAMovedSubject(t *testing.T) {
+	f, srv := newFake(t)
+	f.writes()
+	f.on["com.atproto.repo.getRecord"] = func(c call) (int, any) {
+		return 200, map[string]any{"uri": "at://" + repoDID + "/" + NSIDTicket + "/6", "cid": "c6-new", "value": map[string]any{"state": "open"}}
+	}
+	create := f.on["com.atproto.repo.createRecord"]
+	f.on["com.atproto.repo.createRecord"] = func(c call) (int, any) {
+		if c.Body["collection"] == NSIDComment {
+			if cid := c.Body["record"].(map[string]any)["subject"].(map[string]any)["cid"]; cid != "c6-new" {
+				return 400, map[string]any{"error": "InvalidRequest", "message": "The subject's strongRef CID is " + cid.(string) + ", but the record now has version c6-new"}
+			}
+		}
+		return create(c)
+	}
+	cl, r := client(t, srv)
+	ref, err := cl.Comment(context.Background(), r, StrongRef{URI: "at://" + repoDID + "/" + NSIDTicket + "/6", CID: "c6-old"}, nil, "hi")
+	if err != nil || ref.CID == "" {
+		t.Fatalf("comment = %+v, %v", ref, err)
+	}
+	var tries int
+	for _, c := range f.callsTo("com.atproto.repo.createRecord") {
+		if c.Body["collection"] == NSIDComment {
+			tries++
+		}
+	}
+	if tries != 2 {
+		t.Errorf("%d comment writes, want 2 (refused, then the current version)", tries)
+	}
+}

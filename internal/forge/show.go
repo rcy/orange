@@ -31,8 +31,10 @@ func (p *Poller) show(ctx context.Context, c *tangled.Client, r service.Repo, tr
 		p.Log.Printf("%s: defining orange's labels: %v", r.Name, err)
 		return
 	}
-	if err := p.label(ctx, c, tr, cur, t); err != nil {
+	if ref, err := p.label(ctx, c, tr, cur, t); err != nil {
 		p.Log.Printf("%s#%d: labelling the issue: %v", r.Name, cur.Number, err)
+	} else if ref.CID != "" {
+		t.CID = ref.CID // the label changed the issue: post against its new version
 	}
 	if err := p.post(ctx, c, r, tr, cur, t); err != nil {
 		p.Log.Printf("%s#%d: posting to the issue: %v", r.Name, cur.Number, err)
@@ -93,8 +95,9 @@ func (p *Poller) defineLabels(ctx context.Context, c *tangled.Client, tr tangled
 }
 
 // label gives the issue exactly one orange label, its item's state's,
-// leaving everyone else's labels alone.
-func (p *Poller) label(ctx context.Context, c *tangled.Client, tr tangled.Repo, it service.Item, t tangled.TicketView) error {
+// leaving everyone else's labels alone. If it changed the issue, it
+// returns the issue's new version.
+func (p *Poller) label(ctx context.Context, c *tangled.Client, tr tangled.Repo, it service.Item, t tangled.TicketView) (tangled.StrongRef, error) {
 	want := labelKey(it.State)
 	var have []string
 	for _, l := range t.Value.Labels {
@@ -103,10 +106,9 @@ func (p *Poller) label(ctx context.Context, c *tangled.Client, tr tangled.Repo, 
 		}
 	}
 	if len(have) == 1 && have[0] == want {
-		return nil
+		return tangled.StrongRef{}, nil
 	}
-	_, err := c.SetLabels(ctx, tr, t.URI, func(k string) bool { return !isOrangeLabel(k) }, []string{want})
-	return err
+	return c.SetLabels(ctx, tr, t.URI, func(k string) bool { return !isOrangeLabel(k) }, []string{want})
 }
 
 // A post is something orange says on an item's issue, once: Key names it

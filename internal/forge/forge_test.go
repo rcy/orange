@@ -176,6 +176,15 @@ func (w *tangledWorld) serve(t *testing.T) *httptest.Server {
 				}
 				w.labels[body["rkey"].(string)] = rec["name"].(string)
 				reply = map[string]any{"uri": "at://" + repoDID + "/x/" + body["rkey"].(string), "cid": "cl"}
+			} else if subj, _ := rec["subject"].(map[string]any); body["collection"] == tangled.NSIDComment && w.ticket(subj["uri"].(string)) != nil &&
+				subj["cid"] != w.ticket(subj["uri"].(string))["cid"] {
+				// As the knot does: a comment must name its ticket's current version.
+				cur := w.ticket(subj["uri"].(string))["cid"]
+				w.mu.Unlock()
+				rw.Header().Set("Content-Type", "application/json")
+				rw.WriteHeader(400)
+				json.NewEncoder(rw).Encode(map[string]any{"error": "InvalidRequest", "message": fmt.Sprintf("The subject's strongRef CID is %v, but the record at %v now has version %v", subj["cid"], subj["uri"], cur)})
+				return
 			} else if body["collection"] == tangled.NSIDComment {
 				w.n++
 				uri := "at://" + repoDID + "/" + tangled.NSIDComment + "/c" + strconv.Itoa(w.n)
