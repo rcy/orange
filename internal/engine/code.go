@@ -45,6 +45,10 @@ func (e *Engine) code(it service.Item, repo service.Repo) {
 	}
 	wt, branch := e.worktreeFor(it), branchFor(it)
 	summary, rn, err := e.runImplementer(it, repo, wt, branch, test)
+	if errors.Is(err, errStopped) {
+		e.log.Printf("%s#%d: coding stopped; it will be blocked for a retry when orange starts again", it.Repo, it.Number)
+		return
+	}
 	if err == nil {
 		if _, err := e.svc.Fire(it.Repo, it.Number, "done", e.actor, "coding", &domain.Section{Kind: "implemented", Heading: "Implemented", Body: summary}); err != nil {
 			e.log.Printf("%s#%d: recording the work: %v", it.Repo, it.Number, err)
@@ -125,6 +129,9 @@ func (e *Engine) runImplementer(it service.Item, repo service.Repo, wt, branch, 
 	})
 	if rn == nil {
 		return "", nil, runErr
+	}
+	if errors.Is(runErr, errStopped) {
+		return "", rn, runErr
 	}
 	fail := func(outcome string, err error) (string, *run, error) {
 		rn.finish(outcome, "", ev, err)

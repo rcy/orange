@@ -311,3 +311,31 @@ func TestRunWakes(t *testing.T) {
 	}
 	t.Fatalf("still %s", w.get(t, 1).State)
 }
+
+// TestStopMidRun: stopping orange stops the agent promptly and records
+// nothing more; Recover blocks the item when orange starts again.
+func TestStopMidRun(t *testing.T) {
+	w := newWorld(t)
+	w.item(t, "Slow")
+	w.fake.Delay("1")
+	w.fake.Respond(agenttest.Init(), agenttest.Text("1"), agenttest.Text("2"), agenttest.Text("3"), agenttest.Text("4"),
+		agenttest.Result(map[string]any{"plan": "late"}, 0))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.eng.Step(ctx, false); close(done) }()
+	time.Sleep(1500 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("Step didn't return after the stop")
+	}
+	it := w.get(t, 1)
+	if it.State != "planning" || len(it.Runs) != 1 || !it.Runs[0].Running {
+		t.Fatalf("after the stop: %s, runs %+v", it.State, it.Runs)
+	}
+	w.eng.Recover()
+	if it = w.get(t, 1); it.State != "plan-blocked" || lastSection(it).Heading != "Interrupted" || it.Runs[0].Running {
+		t.Errorf("after recovery: %s, %+v, runs %+v", it.State, lastSection(it), it.Runs)
+	}
+}

@@ -92,6 +92,20 @@ func (c *Client) Repos() ([]service.Repo, error) {
 	return out, c.do("GET", "/repos", nil, &out)
 }
 
+// Repo returns the registered repo named name.
+func (c *Client) Repo(name string) (service.Repo, error) {
+	repos, err := c.Repos()
+	if err != nil {
+		return service.Repo{}, err
+	}
+	for _, r := range repos {
+		if r.Name == name {
+			return r, nil
+		}
+	}
+	return service.Repo{}, &Error{Status: 404, Msg: "repo " + name + ": not found"}
+}
+
 // RegisterRepo has the service clone and register a remote (owner/name or
 // a git URL). It returns once the clone is done.
 func (c *Client) RegisterRepo(req api.RegisterRepoRequest) (api.RegisterRepoResponse, error) {
@@ -125,6 +139,24 @@ func (c *Client) Item(repo string, n int) (service.Item, error) {
 func (c *Client) CreateItem(repo, title, body string, by domain.Actor) (service.Item, error) {
 	var out service.Item
 	return out, c.do("POST", "/items", api.CreateItemRequest{Repo: repo, Title: title, Body: body, Actor: &by}, &out)
+}
+
+// SetRepoField sets a repo's field (base, test).
+func (c *Client) SetRepoField(repo, key, value string) (service.Repo, error) {
+	var out service.Repo
+	return out, c.do("POST", "/set", api.SetRequest{Repo: repo, Key: key, Value: value}, &out)
+}
+
+// SetItemField sets an item's field (title, test, base).
+func (c *Client) SetItemField(repo string, n int, key, value string, by domain.Actor) (service.Item, error) {
+	var out service.Item
+	return out, c.do("POST", "/set", api.SetRequest{Repo: repo, Number: n, Key: key, Value: value, Actor: &by}, &out)
+}
+
+// SetPrompt sets a repo's prompt for stage; empty text resets it.
+func (c *Client) SetPrompt(repo, stage, text string) (service.Repo, error) {
+	var out service.Repo
+	return out, c.do("POST", "/prompt", api.PromptRequest{Repo: repo, Stage: stage, Text: text}, &out)
 }
 
 // Transcript returns an agent run's transcript; ref is its ID or the start

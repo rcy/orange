@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,7 @@ type run struct {
 // calls finish.
 func (e *Engine) startAgent(it service.Item, stage string, r agent.Run) (*run, *agent.Event, error) {
 	r.Bin = e.cfg.Claude
+	r.Ctx = e.ctx
 	r.Input = service.Markdown(it)
 	id, err := e.svc.StartRun(it.ID, stage, r.Prompt, r.Input, r.Tools, "", e.actor)
 	if err != nil {
@@ -36,8 +38,17 @@ func (e *Engine) startAgent(it service.Item, stage string, r agent.Run) (*run, *
 	}
 	e.log.Printf("%s#%d: %s run %s started", it.Repo, it.Number, stage, short(id.String()))
 	ev, err := r.Start()
+	if e.ctx != nil && e.ctx.Err() != nil {
+		// orange is stopping and stopped the agent. Record nothing more: the
+		// item stays in planning or coding with the run still open, and
+		// Recover blocks it, with a note, when orange starts again.
+		return rn, ev, errStopped
+	}
 	return rn, ev, err
 }
+
+// errStopped means the run was cut short because orange is stopping.
+var errStopped = errors.New("orange is stopping")
 
 // finish records how the run ended: outcome (done, blocked or failed), a
 // short result, the cost from the agent's result event (if any), and the

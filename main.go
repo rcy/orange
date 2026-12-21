@@ -52,7 +52,9 @@ import (
 
 const usage = `usage: orange <command> [flags]
 
-  serve              run the orange service (keeps running; Ctrl-C to stop)
+  serve              run the orange service, which plans and codes items with
+                     claude (keeps running; Ctrl-C to stop; -budget, -interval,
+                     -no-engine)
   init <remote>      register a repo: owner/name on Tangled, or a git URL
                      (-base branch, default the remote's HEAD; -test command)
   repos              list the registered repos
@@ -63,6 +65,10 @@ const usage = `usage: orange <command> [flags]
   approve N          fire approve on item N
   revise N           fire revise, with feedback from -m or $EDITOR
   retry N            fire retry, with answers from -m or $EDITOR
+  set [N] key value  set an item's field (title, test, base), or the repo's
+                     (base, test)
+  prompt plan|implement
+                     edit the repo's prompt for a stage in $EDITOR (-show, -default)
   runs N             list item N's agent runs
   run <id>           an agent run's transcript (-f to follow it, -raw, -input)
   events             print the event log (-since N; -f to keep following it;
@@ -108,6 +114,10 @@ func main() {
 		runShortcut("retry", true, args)
 	case "events":
 		runEvents(args)
+	case "set":
+		runSet(args)
+	case "prompt":
+		runPrompt(args)
 	case "runs":
 		runRuns(args)
 	case "run":

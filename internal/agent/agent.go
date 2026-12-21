@@ -5,6 +5,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ type Event struct {
 
 // Run describes one `claude -p` invocation.
 type Run struct {
+	Ctx       context.Context       // if set, the agent is stopped when it's done
 	Bin       string                // the claude binary (default "claude"; tests use a fake)
 	Dir       string                // working directory
 	Input     string                // text piped on stdin (the item), if Stdin isn't set
@@ -110,6 +112,23 @@ func (r Run) Start() (*Event, error) {
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting claude: %w", err)
+	}
+	exited := make(chan struct{})
+	defer close(exited)
+	if r.Ctx != nil {
+		go func() {
+			select {
+			case <-r.Ctx.Done():
+				// Stop it and everything it started; insist after a grace period.
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+				select {
+				case <-time.After(5 * time.Second):
+					syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				case <-exited:
+				}
+			case <-exited:
+			}
+		}()
 	}
 
 	var (

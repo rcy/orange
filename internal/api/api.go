@@ -11,6 +11,11 @@
 //	POST /items                  create a draft: {"repo", "title", "body"?, "actor"?}
 //	POST /fire                   move an item by firing an event: {"repo", "number", "event",
 //	                             "expect_state"?, "note"?, "actor"?}
+//	POST /set                    set a field: {"repo", "number"?, "key", "value"}; an
+//	                             item's (title, test, base) with a number, else
+//	                             the repo's (base, test)
+//	POST /prompt                 set a repo's prompt: {"repo", "stage", "text"} (empty
+//	                             text: back to the default)
 //	GET  /runs/{id}              an agent run's transcript (id, or its first 8+
 //	                             characters): service.Transcript
 //	GET  /events?since=N&follow=0&output=1
@@ -86,6 +91,22 @@ type FireRequest struct {
 	Actor       *domain.Actor   `json:"actor,omitempty"`
 }
 
+// SetRequest is the body of POST /set.
+type SetRequest struct {
+	Repo   string        `json:"repo"`
+	Number int           `json:"number,omitempty"`
+	Key    string        `json:"key"`
+	Value  string        `json:"value"`
+	Actor  *domain.Actor `json:"actor,omitempty"`
+}
+
+// PromptRequest is the body of POST /prompt.
+type PromptRequest struct {
+	Repo  string `json:"repo"`
+	Stage string `json:"stage"`
+	Text  string `json:"text"`
+}
+
 // Error is the body of every error response.
 type Error struct {
 	Error string `json:"error"`
@@ -97,6 +118,39 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		streamEvents(w, r, svc, stop)
+	})
+	mux.HandleFunc("POST /set", func(w http.ResponseWriter, r *http.Request) {
+		var req SetRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if req.Number == 0 {
+			repo, err := svc.SetRepoField(req.Repo, req.Key, req.Value)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			reply(w, http.StatusOK, repo)
+			return
+		}
+		it, err := svc.SetItemField(req.Repo, req.Number, req.Key, req.Value, actor(req.Actor))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, it)
+	})
+	mux.HandleFunc("POST /prompt", func(w http.ResponseWriter, r *http.Request) {
+		var req PromptRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		repo, err := svc.SetRepoPrompt(req.Repo, req.Stage, req.Text)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, repo)
 	})
 	mux.HandleFunc("GET /runs/{ref}", func(w http.ResponseWriter, r *http.Request) {
 		run, err := svc.FindRun(r.PathValue("ref"))

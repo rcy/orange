@@ -33,6 +33,7 @@ type Config struct {
 
 // Engine does the service's work.
 type Engine struct {
+	ctx   context.Context // while running: done when orange is stopping
 	svc   *service.Service
 	cfg   Config
 	actor domain.Actor
@@ -112,6 +113,7 @@ func (e *Engine) listen(ctx context.Context, wake chan<- struct{}) {
 // items in code-review for merged branches. It returns when there is
 // nothing left to do (or ctx is done).
 func (e *Engine) Step(ctx context.Context, checkMerges bool) {
+	e.ctx = ctx
 	fetched := map[string]bool{} // repos fetched this step
 	for ctx.Err() == nil {
 		it, ok := e.next()
@@ -223,6 +225,10 @@ func testOf(it service.Item, repo service.Repo) string {
 	}
 	return repo.Test
 }
+
+// DefaultPrompt is the prompt stage ("plan" or "implement") uses unless a
+// repo sets its own.
+func DefaultPrompt(stage string) string { return defaultPrompts[stage] }
 
 // promptFor is the repo's prompt for stage, or the default.
 func promptFor(repo service.Repo, stage string) string {

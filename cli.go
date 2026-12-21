@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"orange/internal/api"
 	"orange/internal/client"
 	"orange/internal/domain"
+	"orange/internal/engine"
 	"orange/internal/remote"
 	"orange/internal/service"
 	"orange/internal/transcript"
@@ -62,6 +64,10 @@ func check(err error) {
 
 func runServe(args []string) {
 	fs := flag.NewFlagSet("orange serve", flag.ExitOnError)
+	budget := fs.String("budget", "5", "USD an agent run may spend (claude --max-budget-usd)")
+	interval := fs.Duration("interval", time.Minute, "how often to check the remotes for merged branches")
+	noEngine := fs.Bool("no-engine", false, "serve the API only; run no agents (for debugging)")
+	claude := fs.String("claude", "claude", "the claude binary")
 	parse(fs, args)
 	h := home()
 	svc, err := service.Open(h)
@@ -70,9 +76,26 @@ func runServe(args []string) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Printf("orange service: home %s, socket %s", h, filepath.Join(h, api.SocketName))
-	if err := api.Serve(ctx, svc); err != nil {
+
+	engineDone := make(chan error, 1)
+	if *noEngine {
+		log.Print("engine off (-no-engine): no agents will run")
+		engineDone <- nil
+	} else {
+		if _, err := exec.LookPath(*claude); err != nil {
+			fatalf("%s not found on PATH (the engine runs it); use -no-engine to serve without it", *claude)
+		}
+		log.Printf("engine on: budget $%s a run, checking for merges every %s", *budget, *interval)
+		eng := engine.New(svc, engine.Config{Claude: *claude, Budget: *budget, Interval: *interval})
+		go func() { engineDone <- eng.Run(ctx) }()
+	}
+	serveErr := api.Serve(ctx, svc)
+	stop() // if the API failed, stop the engine too
+	log.Print("stopping (waiting for any agent run in progress to be stopped)")
+	<-engineDone
+	if serveErr != nil {
 		svc.Close()
-		fatalf("%v", err)
+		fatalf("%v", serveErr)
 	}
 	log.Print("orange service stopped")
 }
@@ -178,7 +201,7 @@ func runStatus(args []string) {
 			if owner == "" {
 				owner = "-"
 			}
-			fmt.Printf("  #%-4d %-14s %-7s %s\n", it.Number, it.State, owner, it.Title)
+			fmt.Printf("  #%-4d %-14s %-7s %s%s\n", it.Number, it.State, owner, it.Title, detail(it))
 			if it.Waiting {
 				waiting = append(waiting, fmt.Sprintf("  %s#%d %s: fire %s",
 					it.Repo, it.Number, it.State, strings.Join(it.Events, " or ")))
@@ -191,6 +214,20 @@ func runStatus(args []string) {
 		return
 	}
 	fmt.Printf("%d waiting for you:\n%s\n", len(waiting), strings.Join(waiting, "\n"))
+}
+
+// detail is what status adds to an item's line: the run in progress, or
+// the branch waiting for review.
+func detail(it service.Item) string {
+	for _, r := range it.Runs {
+		if r.Running {
+			return fmt.Sprintf("   (%s run %s: orange run %s -f)", r.Stage, r.ID.String()[:8], r.ID.String()[:8])
+		}
+	}
+	if it.State == "code-review" && it.Branch != nil {
+		return fmt.Sprintf("   (%s @ %s)", it.Branch.Name, it.Branch.HeadSHA[:min(7, len(it.Branch.HeadSHA))])
+	}
+	return ""
 }
 
 func runShow(args []string) {
@@ -527,5 +564,73 @@ func runRun(args []string) {
 	})
 	if !errors.Is(err, errDone) {
 		check(err)
+	}
+}
+
+// runSet sets a field: `orange set N key value` an item's (title, test,
+// base), `orange set key value` the repo's (base, test).
+func runSet(args []string) {
+	fs := flag.NewFlagSet("orange set", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
+	pos := parse(fs, args)
+	c := client.New(home())
+	switch len(pos) {
+	case 2:
+		repo := resolveRepo(c, *repoFlag)
+		r, err := c.SetRepoField(repo, pos[0], pos[1])
+		check(err)
+		fmt.Printf("%s: %s = %q\n", r.Name, pos[0], pos[1])
+	case 3:
+		repo, n := itemRef(c, *repoFlag, pos[0])
+		it, err := c.SetItemField(repo, n, pos[1], pos[2], me())
+		check(err)
+		fmt.Printf("%s#%d: %s = %q\n", it.Repo, it.Number, pos[1], pos[2])
+	default:
+		fatalf("usage: orange set [-repo r] [N] key value\n  repo keys: base, test\n  item keys: title, test, base (an empty test or base uses the repo's)")
+	}
+}
+
+// runPrompt edits a repo's prompt for a stage in $EDITOR, starting from its
+// current one (its own, or the default); -show prints it, -default resets it.
+func runPrompt(args []string) {
+	fs := flag.NewFlagSet("orange prompt", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
+	show := fs.Bool("show", false, "print the prompt instead of editing it")
+	reset := fs.Bool("default", false, "go back to the default prompt")
+	pos := parse(fs, args)
+	if len(pos) != 1 || engine.DefaultPrompt(pos[0]) == "" {
+		fatalf("usage: orange prompt [-repo r] plan|implement [-show | -default]")
+	}
+	stage := pos[0]
+	c := client.New(home())
+	r, err := c.Repo(resolveRepo(c, *repoFlag))
+	check(err)
+	current, own := r.Prompts[stage], true
+	if current == "" {
+		current, own = engine.DefaultPrompt(stage), false
+	}
+	switch {
+	case *show:
+		if !own {
+			fmt.Printf("(%s uses the default %s prompt)\n\n", r.Name, stage)
+		}
+		fmt.Print(current)
+	case *reset:
+		_, err := c.SetPrompt(r.Name, stage, "")
+		check(err)
+		fmt.Printf("%s: %s prompt is the default again\n", r.Name, stage)
+	default:
+		text, err := editText(current)
+		check(err)
+		if strings.TrimSpace(text) == strings.TrimSpace(current) {
+			fmt.Println("unchanged")
+			return
+		}
+		if strings.TrimSpace(text) == "" {
+			fatalf("empty prompt; nothing changed (use -default to go back to the default)")
+		}
+		_, err = c.SetPrompt(r.Name, stage, text)
+		check(err)
+		fmt.Printf("%s: %s prompt set\n", r.Name, stage)
 	}
 }

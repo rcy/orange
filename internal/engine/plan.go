@@ -29,6 +29,10 @@ func (e *Engine) plan(it service.Item, repo service.Repo) {
 		return
 	}
 	plan, rn, err := e.runPlanner(it, repo)
+	if errors.Is(err, errStopped) {
+		e.log.Printf("%s#%d: planning stopped; it will be blocked for a retry when orange starts again", it.Repo, it.Number)
+		return
+	}
 	if err != nil {
 		body := fmt.Sprintf("Planning failed: %v", err)
 		if rn != nil {
@@ -90,6 +94,9 @@ func (e *Engine) runPlanner(it service.Item, repo service.Repo) (plan string, rn
 	})
 	if rn == nil {
 		return "", nil, runErr // the run couldn't even be recorded
+	}
+	if errors.Is(runErr, errStopped) {
+		return "", rn, runErr
 	}
 	fail := func(err error) (string, *run, error) {
 		rn.finish("failed", "", ev, err)
