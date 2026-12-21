@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -296,5 +298,65 @@ func TestMark(t *testing.T) {
 	}
 	if Mark(nil, ErrInvalid) != nil {
 		t.Error("Mark(nil) != nil")
+	}
+}
+
+func TestRun(t *testing.T) {
+	r := NewRun(uuid.New())
+	item := uuid.New()
+	start := StartRun{ID: r.ID, ItemID: item, Stage: "plan", Prompt: "p", Input: "# item", Tools: []string{"Read"}, Actor: engine}
+	if _, err := do(t, r, StartRun{ID: r.ID, ItemID: item, Stage: "plan", Actor: me}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("a human starts a run: %v, want ErrNotAllowed", err)
+	}
+	if _, err := do(t, r, FinishRun{ID: r.ID, Outcome: "done", Actor: engine}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("finish before start: %v, want ErrNotFound", err)
+	}
+	evs := must(t, r, start)
+	if s := evs[0].(RunStarted); s.ItemID != item || s.Input != "# item" {
+		t.Errorf("started = %+v", s)
+	}
+	if _, err := do(t, r, start); !errors.Is(err, ErrExists) {
+		t.Errorf("start twice: %v, want ErrExists", err)
+	}
+	if _, err := do(t, r, FinishRun{ID: r.ID, Outcome: "great", Actor: engine}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("unknown outcome: %v, want ErrInvalid", err)
+	}
+	must(t, r, FinishRun{ID: r.ID, Outcome: "done", CostUSD: 0.12, Actor: engine})
+	if _, err := do(t, r, FinishRun{ID: r.ID, Outcome: "done", Actor: engine}); !errors.Is(err, ErrConflict) {
+		t.Errorf("finish twice: %v, want ErrConflict", err)
+	}
+}
+
+func TestNewRunOutput(t *testing.T) {
+	small := json.RawMessage(`{"type":"assistant"}`)
+	out, err := NewRunOutput(small)
+	if err != nil || string(out.Message) != string(small) || out.Truncated {
+		t.Errorf("small = %+v, %v", out, err)
+	}
+	if _, err := NewRunOutput(json.RawMessage(`{"type":`)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("bad JSON: %v, want ErrInvalid", err)
+	}
+	big := json.RawMessage(`{"text":"` + strings.Repeat("x", MaxRunMessage) + `"}`)
+	out, err = NewRunOutput(big)
+	if err != nil || !out.Truncated || out.Bytes != len(big) || !json.Valid(out.Message) || len(out.Message) > MaxRunMessage+64 {
+		t.Errorf("big: truncated %v, bytes %d, valid %v, stored %d; err %v", out.Truncated, out.Bytes, json.Valid(out.Message), len(out.Message), err)
+	}
+}
+
+func TestRecordPushAndPrompts(t *testing.T) {
+	it := newItem(t)
+	if _, err := do(t, it, RecordPush{ID: it.ID, Branch: "orange/1-x", HeadSHA: "abc", Remote: "r", Actor: me}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("a human records a push: %v, want ErrNotAllowed", err)
+	}
+	if _, err := do(t, it, RecordPush{ID: it.ID, Branch: "orange/1-x", Actor: engine}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("push without a head: %v, want ErrInvalid", err)
+	}
+	must(t, it, RecordPush{ID: it.ID, Branch: "orange/1-x", BaseSHA: "b", HeadSHA: "abc", Remote: "r", Actor: engine})
+
+	r := NewRepo(uuid.New())
+	must(t, r, RegisterRepo{ID: r.ID, Name: "r", Forge: "git", URL: "file:///r", Base: "main"})
+	must(t, r, SetRepoPrompt{ID: r.ID, Stage: "plan", Text: "Plan carefully."})
+	if _, err := do(t, r, SetRepoPrompt{ID: r.ID, Stage: "merge", Text: "x"}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("prompt for an unknown stage: %v, want ErrInvalid", err)
 	}
 }

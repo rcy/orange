@@ -5,6 +5,7 @@ import (
 	"log"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +25,9 @@ type Repo struct {
 	Base  string    `json:"base"`
 	Test  string    `json:"test"`
 	Dir   string    `json:"dir"` // the service's clone
+	// Prompts are the repo's own prompts by stage; a stage not here uses
+	// the default.
+	Prompts map[string]string `json:"prompts,omitempty"`
 }
 
 // Item is an item as the API shows it.
@@ -45,6 +49,35 @@ type Item struct {
 	History  []Change  `json:"history"`
 	Created  time.Time `json:"created"`
 	Updated  time.Time `json:"updated"`
+	Branch   *Branch   `json:"branch,omitempty"` // as last pushed
+	Runs     []RunInfo `json:"runs"`             // agent runs, oldest first
+
+	runIDs []uuid.UUID
+}
+
+// Branch is an item's branch as last pushed to the repo's remote.
+type Branch struct {
+	Name    string    `json:"name"`
+	BaseSHA string    `json:"base_sha"`
+	HeadSHA string    `json:"head_sha"`
+	Remote  string    `json:"remote"`
+	At      time.Time `json:"at"`
+}
+
+// RunInfo summarizes an agent run; Transcript has what it said.
+type RunInfo struct {
+	ID         uuid.UUID `json:"id"`
+	ItemID     uuid.UUID `json:"item_id"`
+	Stage      string    `json:"stage"`
+	Started    time.Time `json:"started"`
+	Running    bool      `json:"running"`
+	Finished   time.Time `json:"finished"`
+	Outcome    string    `json:"outcome,omitempty"`
+	CostUSD    float64   `json:"cost_usd"`
+	DurationMS int64     `json:"duration_ms,omitempty"`
+	Error      string    `json:"error,omitempty"`
+	Messages   int       `json:"messages"`
+	LastSeq    int64     `json:"last_seq"` // the run's latest event in the log
 }
 
 // Section is a section of an item's text, with who added it and when.
@@ -83,6 +116,7 @@ type index struct {
 	repos   map[uuid.UUID]*Repo
 	byName  map[string]uuid.UUID
 	items   map[uuid.UUID]*Item
+	runs    map[uuid.UUID]*RunInfo
 	byRef   map[itemKey]uuid.UUID
 	lastNum map[uuid.UUID]int // by repo ID
 	seq     int64             // the last event applied
@@ -92,7 +126,7 @@ func newIndex(wf workflow.Workflow, repoDir string) *index {
 	return &index{
 		wf: wf, repoDir: repoDir,
 		repos: map[uuid.UUID]*Repo{}, byName: map[string]uuid.UUID{},
-		items: map[uuid.UUID]*Item{}, byRef: map[itemKey]uuid.UUID{},
+		items: map[uuid.UUID]*Item{}, byRef: map[itemKey]uuid.UUID{}, runs: map[uuid.UUID]*RunInfo{},
 		lastNum: map[uuid.UUID]int{},
 	}
 }
@@ -140,6 +174,44 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 			r.Test = e.Value
 		}
 		return nil
+	case domain.RepoPromptSet:
+		r, ok := x.repos[rec.AggregateID]
+		if !ok {
+			return fmt.Errorf("unknown repo %s", rec.AggregateID)
+		}
+		if e.Text == "" {
+			delete(r.Prompts, e.Stage)
+		} else {
+			if r.Prompts == nil {
+				r.Prompts = map[string]string{}
+			}
+			r.Prompts[e.Stage] = e.Text
+		}
+		return nil
+	case domain.RunStarted:
+		it, ok := x.items[e.ItemID]
+		if !ok {
+			return fmt.Errorf("run %s: unknown item %s", rec.AggregateID, e.ItemID)
+		}
+		x.runs[rec.AggregateID] = &RunInfo{ID: rec.AggregateID, ItemID: e.ItemID, Stage: e.Stage, Started: at, Running: true, LastSeq: rec.Sequence}
+		it.runIDs = append(it.runIDs, rec.AggregateID)
+		return nil
+	case domain.RunOutput:
+		r, ok := x.runs[rec.AggregateID]
+		if !ok {
+			return fmt.Errorf("output for unknown run %s", rec.AggregateID)
+		}
+		r.Messages++
+		r.LastSeq = rec.Sequence
+		return nil
+	case domain.RunFinished:
+		r, ok := x.runs[rec.AggregateID]
+		if !ok {
+			return fmt.Errorf("unknown run %s", rec.AggregateID)
+		}
+		r.Running, r.Finished, r.LastSeq = false, at, rec.Sequence
+		r.Outcome, r.CostUSD, r.DurationMS, r.Error = e.Outcome, e.CostUSD, e.DurationMS, e.Error
+		return nil
 	case domain.ItemCreated:
 		r, ok := x.repos[e.RepoID]
 		if !ok {
@@ -178,6 +250,8 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		it.History = append(it.History, Change{Seq: rec.Sequence, At: at, Event: e.Event, From: e.From, To: e.To, Actor: e.Actor})
 	case domain.SectionAppended:
 		it.Sections = append(it.Sections, Section{Section: e.Section, Actor: e.Actor, At: at})
+	case domain.BranchPushed:
+		it.Branch = &Branch{Name: e.Branch, BaseSHA: e.BaseSHA, HeadSHA: e.HeadSHA, Remote: e.Remote, At: at}
 	default:
 		return fmt.Errorf("unhandled event %T", rec.Event)
 	}
@@ -192,6 +266,15 @@ func (x *index) view(it *Item) Item {
 	}
 	v.Sections = append([]Section{}, it.Sections...)
 	v.History = append([]Change{}, it.History...)
+	if it.Branch != nil {
+		b := *it.Branch
+		v.Branch = &b
+	}
+	v.runIDs = nil
+	v.Runs = make([]RunInfo, 0, len(it.runIDs))
+	for _, id := range it.runIDs {
+		v.Runs = append(v.Runs, *x.runs[id])
+	}
 	st, _ := x.wf.State(it.State)
 	v.Owner = workflow.OwnerKind(st.Owner)
 	v.Waiting = v.Owner == domain.KindHuman
@@ -209,7 +292,7 @@ func (x *index) repo(name string) (Repo, error) {
 	if !ok {
 		return Repo{}, fmt.Errorf("repo %s: %w", name, domain.ErrNotFound)
 	}
-	return *x.repos[id], nil
+	return x.repoView(x.repos[id]), nil
 }
 
 func (x *index) repoList() []Repo {
@@ -217,7 +300,7 @@ func (x *index) repoList() []Repo {
 	defer x.mu.RUnlock()
 	out := make([]Repo, 0, len(x.repos))
 	for _, r := range x.repos {
-		out = append(out, *r)
+		out = append(out, x.repoView(r))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -260,4 +343,62 @@ func (x *index) itemList(f Filter) []Item {
 		return out[i].Number < out[j].Number
 	})
 	return out
+}
+
+// repoView returns a copy of r, safe to hand out.
+func (x *index) repoView(r *Repo) Repo {
+	v := *r
+	if r.Prompts != nil {
+		v.Prompts = map[string]string{}
+		for k, p := range r.Prompts {
+			v.Prompts[k] = p
+		}
+	}
+	return v
+}
+
+func (x *index) itemByID(id uuid.UUID) (Item, error) {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	it, ok := x.items[id]
+	if !ok {
+		return Item{}, fmt.Errorf("item %s: %w", id, domain.ErrNotFound)
+	}
+	return x.view(it), nil
+}
+
+func (x *index) run(id uuid.UUID) (RunInfo, error) {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	r, ok := x.runs[id]
+	if !ok {
+		return RunInfo{}, fmt.Errorf("run %s: %w", id, domain.ErrNotFound)
+	}
+	return *r, nil
+}
+
+// findRun returns the run whose ID is, or starts with, ref (such as the
+// 8-character form orange prints; at least 4 characters).
+func (x *index) findRun(ref string) (RunInfo, error) {
+	if id, err := uuid.Parse(ref); err == nil {
+		return x.run(id)
+	}
+	if len(ref) < 4 {
+		return RunInfo{}, fmt.Errorf("run %q: give at least 4 characters of its ID: %w", ref, domain.ErrInvalid)
+	}
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	var found *RunInfo
+	for id, r := range x.runs {
+		if strings.HasPrefix(id.String(), ref) {
+			if found != nil {
+				return RunInfo{}, fmt.Errorf("run %s is ambiguous; give more of its ID: %w", ref, domain.ErrInvalid)
+			}
+			found = r
+		}
+	}
+	if found == nil {
+		return RunInfo{}, fmt.Errorf("run %s: %w", ref, domain.ErrNotFound)
+	}
+	return *found, nil
 }

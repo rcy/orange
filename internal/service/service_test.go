@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -253,4 +255,99 @@ func TestMarkdown(t *testing.T) {
 			t.Errorf("markdown lacks %q:\n%s", want, got)
 		}
 	}
+}
+
+func TestRuns(t *testing.T) {
+	home := t.TempDir()
+	s := open(t, home)
+	addRepo(t, s, tangled(t))
+	it, _ := s.CreateItem("rcy.sh/test", "Run me", "body", me)
+
+	if _, err := s.StartRun(it.ID, "plan", "p", "in", nil, "", me); !errors.Is(err, domain.ErrNotAllowed) {
+		t.Errorf("a human starts a run: %v, want ErrNotAllowed", err)
+	}
+	if _, err := s.StartRun(uuid.New(), "plan", "p", "in", nil, "", engine); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("run on a missing item: %v, want ErrNotFound", err)
+	}
+	id, err := s.StartRun(it.ID, "plan", "Plan it.", Markdown(it), []string{"Read"}, "", engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []string{`{"type":"system","subtype":"init"}`, `{"type":"assistant","n":1}`, `{"type":"result","total_cost_usd":0.5}`}
+	for _, m := range msgs {
+		if err := s.AppendRunOutput(id, json.RawMessage(m)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AppendRunOutput(id, json.RawMessage(`{"broken`)); !errors.Is(err, domain.ErrInvalid) {
+		t.Errorf("bad JSON: %v, want ErrInvalid", err)
+	}
+	r, _ := s.FindRun(id.String()[:8])
+	if r.ID != id || !r.Running || r.Messages != 3 {
+		t.Errorf("running run = %+v", r)
+	}
+	if err := s.FinishRun(id, "done", "a plan", 0.5, 3*time.Second, "", engine); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendRunOutput(id, json.RawMessage(`{}`)); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("output after finish: %v, want ErrConflict", err)
+	}
+
+	tr, err := s.Transcript(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Started.Prompt != "Plan it." || !strings.Contains(tr.Started.Input, "# Run me") || tr.Finished == nil || tr.Finished.CostUSD != 0.5 {
+		t.Errorf("transcript = %+v", tr)
+	}
+	for i, m := range tr.Messages {
+		if string(m.Message) != msgs[i] {
+			t.Errorf("message %d = %s, want %s", i, m.Message, msgs[i])
+		}
+	}
+
+	it, _ = s.Item("rcy.sh/test", 1)
+	if len(it.Runs) != 1 || it.Runs[0].Outcome != "done" || it.Runs[0].Running {
+		t.Errorf("item runs = %+v", it.Runs)
+	}
+	if _, err := s.RecordPush(it.ID, "orange/1-run-me", "aaaaaaaa", "bbbbbbbb", "git@x:y", engine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetRepoPrompt("rcy.sh/test", "plan", "Plan carefully."); err != nil {
+		t.Fatal(err)
+	}
+	md := Markdown(mustItem(t, s, 1))
+	for _, want := range []string{"## Branch", "`orange/1-run-me`", "## Runs", id.String()[:8] + " plan (done, $0.50, 3s)"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown lacks %q:\n%s", want, md)
+		}
+	}
+
+	// Replay rebuilds runs, the branch and prompts; output isn't held.
+	before := mustItem(t, s, 1)
+	s.Close()
+	s = open(t, home)
+	defer s.Close()
+	after := mustItem(t, s, 1)
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("after replay:\n%+v\nwant\n%+v", after, before)
+	}
+	if repo, _ := s.Repo("rcy.sh/test"); repo.Prompts["plan"] != "Plan carefully." {
+		t.Errorf("prompts after replay = %v", repo.Prompts)
+	}
+	if _, err := s.SetRepoPrompt("rcy.sh/test", "plan", ""); err != nil {
+		t.Fatal(err)
+	}
+	if repo, _ := s.Repo("rcy.sh/test"); len(repo.Prompts) != 0 {
+		t.Errorf("reset prompt still there: %v", repo.Prompts)
+	}
+}
+
+func mustItem(t *testing.T, s *Service, n int) Item {
+	t.Helper()
+	it, err := s.Item("rcy.sh/test", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return it
 }

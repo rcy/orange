@@ -23,6 +23,16 @@ type RepoFieldSet struct {
 	Value string `json:"value"`
 }
 
+// RepoPromptSet: the repo's prompt for a stage was set (empty Text: back to
+// the default).
+type RepoPromptSet struct {
+	Stage string `json:"stage"`
+	Text  string `json:"text"`
+}
+
+// PromptStages are the stages a repo can have its own prompt for.
+var PromptStages = []string{"plan", "implement"}
+
 // RepoFields are the repo settings SetRepoField may change.
 var RepoFields = []string{"base", "test"}
 
@@ -43,6 +53,14 @@ type SetRepoField struct {
 }
 
 func (c SetRepoField) AggregateID() uuid.UUID { return c.ID }
+
+// SetRepoPrompt sets the repo's prompt for Stage; empty Text resets it.
+type SetRepoPrompt struct {
+	ID          uuid.UUID
+	Stage, Text string
+}
+
+func (c SetRepoPrompt) AggregateID() uuid.UUID { return c.ID }
 
 // Repo is a registered remote.
 type Repo struct {
@@ -75,6 +93,14 @@ func (r *Repo) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			return nil, fmt.Errorf("base can't be empty: %w", ErrInvalid)
 		}
 		return []evoke.Event{RepoFieldSet{Key: c.Key, Value: c.Value}}, nil
+	case SetRepoPrompt:
+		if !r.Registered {
+			return nil, fmt.Errorf("repo %s: %w", c.ID, ErrNotFound)
+		}
+		if !slices.Contains(PromptStages, c.Stage) {
+			return nil, fmt.Errorf("prompt stage %q (want one of %v): %w", c.Stage, PromptStages, ErrInvalid)
+		}
+		return []evoke.Event{RepoPromptSet{Stage: c.Stage, Text: c.Text}}, nil
 	}
 	return nil, fmt.Errorf("repo: unknown command %T", cmd)
 }
@@ -84,6 +110,7 @@ func (r *Repo) Apply(e evoke.Event) error {
 	case RepoRegistered:
 		r.Registered = true
 		r.RepoRegistered = e
+	case RepoPromptSet:
 	case RepoFieldSet:
 		switch e.Key {
 		case "base":

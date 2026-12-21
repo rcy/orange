@@ -55,6 +55,7 @@ type Service struct {
 	store store
 	repos *evoke.AggregateHandler
 	items *evoke.AggregateHandler
+	runs  *evoke.AggregateHandler
 	wf    workflow.Workflow
 
 	idx *index
@@ -86,6 +87,7 @@ func Open(home string) (*Service, error) {
 		wf:    wf,
 		repos: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRepo(id) }),
 		items: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewItem(id, wf) }),
+		runs:  evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRun(id) }),
 		idx:   newIndex(wf, filepath.Join(home, "repos")),
 		hub:   &hub{subs: map[chan Record]bool{}},
 	}

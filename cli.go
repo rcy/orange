@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"orange/internal/domain"
 	"orange/internal/remote"
 	"orange/internal/service"
+	"orange/internal/transcript"
 )
 
 // home is the service's home: $ORANGE_HOME, else ~/.local/state/orange.
@@ -426,14 +428,104 @@ func runEvents(args []string) {
 	fs := flag.NewFlagSet("orange events", flag.ExitOnError)
 	since := fs.Int64("since", 0, "start after this sequence number")
 	follow := fs.Bool("f", false, "keep printing events as they're recorded")
+	output := fs.Bool("output", false, "include agents' messages (RunOutput)")
 	parse(fs, args)
-	err := client.New(home()).Events(*since, *follow, func(r service.Record) error {
-		data, err := json.Marshal(r.Event)
-		if err != nil {
-			return err
-		}
-		fmt.Printf("%-5d %s  %-15s %s  %s\n", r.Seq, r.At.Local().Format("2006-01-02 15:04:05"), r.Type, r.AggregateID.String()[:8], data)
+	err := client.New(home()).Events(client.EventsOptions{Since: *since, Follow: *follow, Output: *output}, func(r client.Record) error {
+		fmt.Printf("%-5d %s  %-15s %s  %s\n", r.Seq, r.At.Local().Format("2006-01-02 15:04:05"), r.Type, r.AggregateID.String()[:8], r.Event)
 		return nil
 	})
 	check(err)
+}
+
+// runRuns lists an item's agent runs.
+func runRuns(args []string) {
+	fs := flag.NewFlagSet("orange runs", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
+	pos := parse(fs, args)
+	if len(pos) != 1 {
+		fatalf("usage: orange runs N")
+	}
+	c := client.New(home())
+	repo, n := itemRef(c, *repoFlag, pos[0])
+	it, err := c.Item(repo, n)
+	check(err)
+	if len(it.Runs) == 0 {
+		fmt.Printf("%s#%d has no runs yet\n", it.Repo, it.Number)
+		return
+	}
+	for _, r := range it.Runs {
+		fmt.Printf("%s  %-9s %s  %s\n", r.ID.String()[:8], r.Stage, r.Started.Local().Format("2006-01-02 15:04"), service.RunSummary(r))
+	}
+}
+
+// runRun prints an agent run's transcript: readable by default, the
+// stream-json messages with -raw, and with -f, it follows a run still
+// going until it finishes.
+func runRun(args []string) {
+	fs := flag.NewFlagSet("orange run", flag.ExitOnError)
+	raw := fs.Bool("raw", false, "print the agent's stream-json messages as recorded")
+	follow := fs.Bool("f", false, "if the run is still going, keep printing until it finishes")
+	showInput := fs.Bool("input", false, "also print the prompt and the item the agent was given")
+	pos := parse(fs, args)
+	if len(pos) != 1 {
+		fatalf("usage: orange run <id> [-raw] [-f] [-input]   (id: from 'orange runs N'; 8 characters will do)")
+	}
+	c := client.New(home())
+	t, err := c.Transcript(pos[0])
+	check(err)
+	if !*raw {
+		fmt.Printf("run %s: %s on %s, started %s (%s)\n", t.Run.ID.String()[:8], t.Run.Stage, t.Item,
+			t.Run.Started.Local().Format("2006-01-02 15:04"), service.RunSummary(t.Run))
+		if *showInput {
+			fmt.Printf("\n── prompt\n%s\n── input\n%s\n", strings.TrimSpace(t.Started.Prompt), strings.TrimSpace(t.Started.Input))
+		}
+		fmt.Println()
+	}
+	show := func(m domain.RunOutput) {
+		if *raw {
+			fmt.Println(string(m.Message))
+			return
+		}
+		for _, l := range transcript.Lines(m.Message, m.Truncated, m.Bytes) {
+			fmt.Println(l)
+		}
+	}
+	for _, m := range t.Messages {
+		show(m)
+	}
+	if !*follow || !t.Run.Running {
+		if t.Finished != nil && t.Finished.Error != "" && !*raw {
+			fmt.Printf("\nerror: %s\n", t.Finished.Error)
+		}
+		return
+	}
+	errDone := errors.New("run finished")
+	err = c.Events(client.EventsOptions{Since: t.Run.LastSeq, Follow: true, Output: true}, func(r client.Record) error {
+		if r.AggregateID != t.Run.ID {
+			return nil
+		}
+		switch r.Type {
+		case "RunOutput":
+			var m domain.RunOutput
+			if err := json.Unmarshal(r.Event, &m); err != nil {
+				return err
+			}
+			show(m)
+		case "RunFinished":
+			var f domain.RunFinished
+			json.Unmarshal(r.Event, &f)
+			if !*raw {
+				fmt.Printf("\n── finished: %s, $%.2f", f.Outcome, f.CostUSD)
+				if f.Error != "" {
+					fmt.Printf(": %s", f.Error)
+				}
+				fmt.Println()
+			}
+			return errDone
+		}
+		return nil
+	})
+	if !errors.Is(err, errDone) {
+		check(err)
+	}
 }

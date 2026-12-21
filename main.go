@@ -18,6 +18,8 @@
 //	orange fire N <ev>     move item N by firing event ev
 //	orange approve N       fire approve; revise N and retry N also take
 //	                       your feedback or answers, from -m or $EDITOR
+//	orange runs N          item N's agent runs
+//	orange run <id>        an agent run's transcript (-f follows a live one)
 //	orange events [-f]     print (and follow) the event log
 //	orange sql [query]     sqlite3, read-only, on the event store
 //	orange legacy <cmd>    the old file-based .orange/ queue (init, new,
@@ -61,7 +63,10 @@ const usage = `usage: orange <command> [flags]
   approve N          fire approve on item N
   revise N           fire revise, with feedback from -m or $EDITOR
   retry N            fire retry, with answers from -m or $EDITOR
-  events             print the event log (-since N; -f to keep following it)
+  runs N             list item N's agent runs
+  run <id>           an agent run's transcript (-f to follow it, -raw, -input)
+  events             print the event log (-since N; -f to keep following it;
+                     -output to include agents' messages)
   sql [query]        run sqlite3 (read-only) on the service's event store
   legacy <command>   the old .orange/ queue: init, new, status, run
   version            print the build's version and commit
@@ -103,6 +108,10 @@ func main() {
 		runShortcut("retry", true, args)
 	case "events":
 		runEvents(args)
+	case "runs":
+		runRuns(args)
+	case "run":
+		runRun(args)
 	case "sql":
 		runSQL(args)
 	case "legacy":

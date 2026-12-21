@@ -11,13 +11,16 @@
 //	POST /items                  create a draft: {"repo", "title", "body"?, "actor"?}
 //	POST /fire                   move an item by firing an event: {"repo", "number", "event",
 //	                             "expect_state"?, "note"?, "actor"?}
-//	GET  /events?since=N&follow=0
+//	GET  /runs/{id}              an agent run's transcript (id, or its first 8+
+//	                             characters): service.Transcript
+//	GET  /events?since=N&follow=0&output=1
 //	                             the event log as server-sent events, after
 //	                             sequence number N (or the Last-Event-ID
 //	                             header; default: from the start), then
 //	                             each new event as it is recorded, unless
-//	                             follow=0. Each is "id: <seq>", "event:
-//	                             <type>" and "data: <service.Record JSON>".
+//	                             follow=0. Agents' messages (RunOutput) are
+//	                             left out unless output=1. Each is "id: <seq>",
+//	                             "event: <type>" and "data: <service.Record JSON>".
 //
 // Errors are {"error": "..."} with a status from the domain error: 404 not
 // found, 409 already exists or not in the expected state, 400 invalid, 422
@@ -94,6 +97,19 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		streamEvents(w, r, svc, stop)
+	})
+	mux.HandleFunc("GET /runs/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		run, err := svc.FindRun(r.PathValue("ref"))
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		t, err := svc.Transcript(run.ID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, t)
 	})
 	mux.HandleFunc("GET /repos", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, svc.Repos())
@@ -275,6 +291,7 @@ func streamEvents(w http.ResponseWriter, r *http.Request, svc *service.Service, 
 		since = n
 	}
 	follow := r.URL.Query().Get("follow") != "0"
+	output := r.URL.Query().Get("output") == "1"
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		fail(w, errors.New("streaming unsupported"))
@@ -289,6 +306,10 @@ func streamEvents(w http.ResponseWriter, r *http.Request, svc *service.Service, 
 	w.WriteHeader(http.StatusOK)
 	last := since
 	send := func(rec service.Record) error {
+		if rec.Type == "RunOutput" && !output {
+			last = rec.Seq
+			return nil
+		}
 		data, err := json.Marshal(rec)
 		if err != nil {
 			return err

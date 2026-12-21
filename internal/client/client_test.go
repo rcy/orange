@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -30,8 +31,8 @@ func home(t *testing.T) string {
 	return dir
 }
 
-// serve runs a service on dir until the test ends.
-func serve(t *testing.T, dir string) {
+// serve runs a service on dir until the test ends, and returns it.
+func serve(t *testing.T, dir string) *service.Service {
 	t.Helper()
 	svc, err := service.Open(dir)
 	if err != nil {
@@ -49,11 +50,12 @@ func serve(t *testing.T, dir string) {
 	})
 	for i := 0; i < 100; i++ {
 		if _, err := os.Stat(filepath.Join(dir, api.SocketName)); err == nil {
-			return
+			return svc
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("socket never appeared")
+	return nil
 }
 
 // bareRemote makes a bare repo with one commit on main and returns its
@@ -188,7 +190,7 @@ func TestEvents(t *testing.T) {
 	c.CreateItem("remote", "One", "", me)
 
 	var types []string
-	err := c.Events(0, false, func(r service.Record) error {
+	err := c.Events(EventsOptions{}, func(r Record) error {
 		types = append(types, r.Type)
 		return nil
 	})
@@ -198,10 +200,10 @@ func TestEvents(t *testing.T) {
 
 	// Follow from seq 1: get ItemCreated from the replay, then the
 	// transition fired while following, each once.
-	got := make(chan service.Record, 10)
+	got := make(chan Record, 10)
 	done := make(chan error, 1)
 	go func() {
-		done <- c.Events(1, true, func(r service.Record) error {
+		done <- c.Events(EventsOptions{Since: 1, Follow: true}, func(r Record) error {
 			got <- r
 			if r.Type == "Transitioned" {
 				return errStop
@@ -230,7 +232,7 @@ func TestEvents(t *testing.T) {
 		t.Errorf("%d extra events (duplicates?)", len(got))
 	}
 
-	if err := c.Events(-1, false, func(service.Record) error { return nil }); status(err) != http.StatusBadRequest {
+	if err := c.Events(EventsOptions{Since: -1}, func(Record) error { return nil }); status(err) != http.StatusBadRequest {
 		t.Errorf("since -1: %v, want 400", err)
 	}
 }
@@ -241,10 +243,58 @@ func TestEventsShutdown(t *testing.T) {
 	dir := home(t)
 	serve(t, dir)
 	started := make(chan bool)
-	go New(dir).Events(0, true, func(service.Record) error { return nil })
+	go New(dir).Events(EventsOptions{Follow: true}, func(Record) error { return nil })
 	go func() {
 		time.Sleep(100 * time.Millisecond) // let the stream open
 		close(started)
 	}()
 	<-started
+}
+
+func TestRunsAPI(t *testing.T) {
+	dir := home(t)
+	svc := serve(t, dir)
+	c := New(dir)
+	if _, err := c.RegisterRepo(api.RegisterRepoRequest{Remote: bareRemote(t)}); err != nil {
+		t.Fatal(err)
+	}
+	it, _ := c.CreateItem("remote", "One", "", me)
+	engine := domain.Actor{Kind: domain.KindEngine, Source: "test"}
+	id, err := svc.StartRun(it.ID, "plan", "p", "in", nil, "", engine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.AppendRunOutput(id, json.RawMessage(`{"type":"assistant"}`))
+	svc.AppendRunOutput(id, json.RawMessage(`{"type":"result"}`))
+	svc.FinishRun(id, "done", "", 0.1, time.Second, "", engine)
+
+	tr, err := c.Transcript(id.String()[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Run.ID != id || tr.Item != "remote#1" || len(tr.Messages) != 2 || tr.Finished == nil {
+		t.Errorf("transcript = %+v", tr)
+	}
+	if _, err := c.Transcript("zzzzzzzz"); status(err) != http.StatusNotFound {
+		t.Errorf("missing run: %v, want 404", err)
+	}
+
+	count := func(o EventsOptions) (outputs int) {
+		err := c.Events(o, func(r Record) error {
+			if r.Type == "RunOutput" {
+				outputs++
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return outputs
+	}
+	if n := count(EventsOptions{}); n != 0 {
+		t.Errorf("default stream has %d RunOutput events, want none", n)
+	}
+	if n := count(EventsOptions{Output: true}); n != 2 {
+		t.Errorf("output=1 stream has %d RunOutput events, want 2", n)
+	}
 }

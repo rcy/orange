@@ -38,6 +38,17 @@ type Transitioned struct {
 	Actor Actor  `json:"actor"`
 }
 
+// BranchPushed: the item's branch was pushed to the repo's remote, at
+// HeadSHA, made from the base at BaseSHA. A reviewer fetches Branch; the
+// work is the diff BaseSHA..HeadSHA.
+type BranchPushed struct {
+	Branch  string `json:"branch"`
+	BaseSHA string `json:"base_sha"`
+	HeadSHA string `json:"head_sha"`
+	Remote  string `json:"remote"`
+	Actor   Actor  `json:"actor"`
+}
+
 // SectionAppended: a section was added to the item's text.
 type SectionAppended struct {
 	Section
@@ -93,6 +104,15 @@ type Fire struct {
 
 func (c Fire) AggregateID() uuid.UUID { return c.ID }
 
+// RecordPush records that the engine pushed the item's branch.
+type RecordPush struct {
+	ID                               uuid.UUID
+	Branch, BaseSHA, HeadSHA, Remote string
+	Actor                            Actor
+}
+
+func (c RecordPush) AggregateID() uuid.UUID { return c.ID }
+
 // AppendSection adds a section to the item without moving it.
 type AppendSection struct {
 	ID      uuid.UUID
@@ -132,6 +152,14 @@ func (it *Item) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		return []evoke.Event{ItemFieldSet{Key: c.Key, Value: c.Value, Actor: c.Actor}}, nil
 	case Fire:
 		return it.fire(c)
+	case RecordPush:
+		if c.Actor.Kind != KindEngine {
+			return nil, fmt.Errorf("only the engine pushes branches: %w", ErrNotAllowed)
+		}
+		if c.Branch == "" || c.HeadSHA == "" || c.Remote == "" {
+			return nil, fmt.Errorf("a push needs a branch, a head and a remote: %w", ErrInvalid)
+		}
+		return []evoke.Event{BranchPushed{Branch: c.Branch, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Remote: c.Remote, Actor: c.Actor}}, nil
 	case AppendSection:
 		sec, err := checkSection(c.Section)
 		if err != nil {
@@ -221,8 +249,8 @@ func (it *Item) Apply(e evoke.Event) error {
 		}
 	case Transitioned:
 		it.State = e.To
-	case SectionAppended:
-		// Sections are text; the aggregate's decisions don't depend on them.
+	case SectionAppended, BranchPushed:
+		// Text and push records; the aggregate's decisions don't depend on them.
 	default:
 		return fmt.Errorf("item: unknown event %T", e)
 	}

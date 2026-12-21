@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"orange/internal/domain"
 )
@@ -32,6 +33,15 @@ func Markdown(it Item) string {
 	}
 	for _, s := range it.Sections {
 		fmt.Fprintf(&b, "\n## %s (%s, %s)\n\n%s\n", s.Heading, s.At.Format(stamp), who(s.Actor), s.Body)
+	}
+	if br := it.Branch; br != nil {
+		fmt.Fprintf(&b, "\n## Branch\n\n`%s` on %s at `%s` (from `%s`), pushed %s\n", br.Name, br.Remote, short(br.HeadSHA), short(br.BaseSHA), br.At.Format(stamp))
+	}
+	if len(it.Runs) > 0 {
+		b.WriteString("\n## Runs\n\n")
+		for _, r := range it.Runs {
+			fmt.Fprintf(&b, "- %s %s %s (%s)\n", r.Started.Format(stamp), r.ID.String()[:8], r.Stage, RunSummary(r))
+		}
 	}
 	b.WriteString("\n## History\n\n")
 	fmt.Fprintf(&b, "- %s created in %s\n", it.Created.Format(stamp), firstState(it))
@@ -63,6 +73,27 @@ func who(a domain.Actor) string {
 	}
 	if a.Source != "" {
 		s += " via " + a.Source
+	}
+	return s
+}
+
+// short abbreviates a commit SHA.
+func short(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
+}
+
+// RunSummary describes how a run went: "running, 12 messages" or
+// "done, $0.42, 3m10s".
+func RunSummary(r RunInfo) string {
+	if r.Running {
+		return fmt.Sprintf("running, %d messages", r.Messages)
+	}
+	s := fmt.Sprintf("%s, $%.2f, %s", r.Outcome, r.CostUSD, (time.Duration(r.DurationMS) * time.Millisecond).Round(time.Second))
+	if r.Error != "" {
+		s += ": " + r.Error
 	}
 	return s
 }

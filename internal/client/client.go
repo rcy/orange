@@ -17,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/google/uuid"
 
 	"orange/internal/api"
 	"orange/internal/domain"
@@ -124,20 +127,47 @@ func (c *Client) CreateItem(repo, title, body string, by domain.Actor) (service.
 	return out, c.do("POST", "/items", api.CreateItemRequest{Repo: repo, Title: title, Body: body, Actor: &by}, &out)
 }
 
+// Transcript returns an agent run's transcript; ref is its ID or the start
+// of it.
+func (c *Client) Transcript(ref string) (service.Transcript, error) {
+	var out service.Transcript
+	return out, c.do("GET", "/runs/"+url.PathEscape(ref), nil, &out)
+}
+
 // Fire moves an item.
 func (c *Client) Fire(req api.FireRequest) (service.Item, error) {
 	var out service.Item
 	return out, c.do("POST", "/fire", req, &out)
 }
 
-// Events calls fn with each event in the log after sequence number since,
-// in order, reading GET /events. If follow is set it keeps waiting for new
-// events until fn returns an error (which Events returns) or the service
-// ends the stream; otherwise it returns once it has caught up.
-func (c *Client) Events(since int64, follow bool, fn func(service.Record) error) error {
-	path := fmt.Sprintf("/events?since=%d", since)
-	if !follow {
+// Record is one event from the log, as Events hands it over: the event's
+// own fields are left as JSON for the caller to decode by Type.
+type Record struct {
+	Seq         int64           `json:"seq"`
+	At          time.Time       `json:"at"`
+	AggregateID uuid.UUID       `json:"aggregate_id"`
+	Type        string          `json:"type"`
+	Event       json.RawMessage `json:"event"`
+}
+
+// EventsOptions says which events Events reads.
+type EventsOptions struct {
+	Since  int64 // start after this sequence number
+	Follow bool  // keep waiting for new events
+	Output bool  // include agents' messages (RunOutput)
+}
+
+// Events calls fn with each event in the log after o.Since, in order,
+// reading GET /events. With o.Follow it keeps waiting for new events until
+// fn returns an error (which Events returns) or the service ends the
+// stream; otherwise it returns once it has caught up.
+func (c *Client) Events(o EventsOptions, fn func(Record) error) error {
+	path := fmt.Sprintf("/events?since=%d", o.Since)
+	if !o.Follow {
 		path += "&follow=0"
+	}
+	if o.Output {
+		path += "&output=1"
 	}
 	req, err := http.NewRequest("GET", "http://orange"+path, nil)
 	if err != nil {
@@ -171,7 +201,7 @@ func (c *Client) Events(since int64, follow bool, fn func(service.Record) error)
 				if kind == "error" {
 					return fmt.Errorf("event stream: %s", data)
 				}
-				var rec service.Record
+				var rec Record
 				if err := json.Unmarshal([]byte(data), &rec); err != nil {
 					return fmt.Errorf("event stream: %w", err)
 				}
