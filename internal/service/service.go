@@ -281,16 +281,40 @@ func (s *Service) Repo(name string) (Repo, error) { return s.idx.repo(name) }
 // CreateItem adds a draft to repo with a new ID, numbered after the repo's
 // last item (under s.mu, so numbers are unique) and named from its title.
 func (s *Service) CreateItem(repo, title, body string, by domain.Actor) (Item, error) {
+	return s.CreateItemAs(repo, title, body, by, ItemOrigin{})
+}
+
+// ItemOrigin is where an item comes from outside orange: Number is the
+// number it must have (a Tangled issue's), Ref the at-uri it came from.
+type ItemOrigin struct {
+	Number int
+	Ref    string
+}
+
+// CreateItemAs is CreateItem for an item from outside orange: it takes
+// o.Number (if free; otherwise ErrExists) and records o.Ref, and refuses an
+// origin already taken in (ErrExists).
+func (s *Service) CreateItemAs(repo, title, body string, by domain.Actor, o ItemOrigin) (Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.idx.repo(repo)
 	if err != nil {
 		return Item{}, err
 	}
+	if o.Ref != "" {
+		if it, ok := s.idx.itemByRef(o.Ref); ok {
+			return Item{}, fmt.Errorf("%s is already %s#%d: %w", o.Ref, it.Repo, it.Number, domain.ErrExists)
+		}
+	}
 	title = strings.TrimSpace(title)
-	n := s.idx.nextNumber(r.ID)
+	n := o.Number
+	if n == 0 {
+		n = s.idx.nextNumber(r.ID)
+	} else if _, err := s.idx.item(repo, n); err == nil {
+		return Item{}, fmt.Errorf("%s#%d already exists: %w", repo, n, domain.ErrExists)
+	}
 	cmd := domain.CreateItem{ID: uuid.New(), RepoID: r.ID, Number: n, Slug: slugFor(title),
-		Title: title, Body: strings.TrimSpace(body), Actor: by}
+		Title: title, Body: strings.TrimSpace(body), Actor: by, Ref: o.Ref}
 	if err := s.items.Handle(cmd); err != nil {
 		return Item{}, clean(err)
 	}
@@ -305,10 +329,31 @@ func (s *Service) Item(repo string, n int) (Item, error) { return s.idx.item(rep
 
 // Fire moves item n of repo by firing signal; see domain.Fire.
 func (s *Service) Fire(repo string, n int, signal string, by domain.Actor, expect string, note *domain.Section) (Item, error) {
+	return s.FireRef(repo, n, signal, by, expect, note, "")
+}
+
+// FireRef is Fire for a signal from outside orange (a /fire comment),
+// taken in once: firing ref again is refused (ErrExists).
+func (s *Service) FireRef(repo string, n int, signal string, by domain.Actor, expect string, note *domain.Section, ref string) (Item, error) {
 	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
-		return domain.Fire{ID: id, Signal: signal, Actor: by, ExpectState: expect, Note: note}
+		return domain.Fire{ID: id, Signal: signal, Actor: by, ExpectState: expect, Note: note, Ref: ref}
 	})
 }
+
+// MarkHandled records that ref (a comment) was dealt with without
+// changing the item, so it isn't taken in again.
+func (s *Service) MarkHandled(repo string, n int, ref string, by domain.Actor) (Item, error) {
+	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
+		return domain.MarkHandled{ID: id, Ref: ref, Actor: by}
+	})
+}
+
+// ItemByRef returns the item that came from ref (a Tangled issue's
+// at-uri), if any.
+func (s *Service) ItemByRef(ref string) (Item, bool) { return s.idx.itemByRef(ref) }
+
+// HasRef reports whether item id has taken in ref already.
+func (s *Service) HasRef(id uuid.UUID, ref string) bool { return s.idx.hasRef(id, ref) }
 
 // SetItemField sets one of domain.ItemFields.
 func (s *Service) SetItemField(repo string, n int, key, value string, by domain.Actor) (Item, error) {
@@ -319,8 +364,14 @@ func (s *Service) SetItemField(repo string, n int, key, value string, by domain.
 
 // AppendSection adds a section to the item without moving it.
 func (s *Service) AppendSection(repo string, n int, sec domain.Section, by domain.Actor) (Item, error) {
+	return s.AppendSectionRef(repo, n, sec, by, "")
+}
+
+// AppendSectionRef is AppendSection for something from outside orange (a
+// comment), taken in once.
+func (s *Service) AppendSectionRef(repo string, n int, sec domain.Section, by domain.Actor, ref string) (Item, error) {
 	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
-		return domain.AppendSection{ID: id, Section: sec, Actor: by}
+		return domain.AppendSection{ID: id, Section: sec, Actor: by, Ref: ref}
 	})
 }
 

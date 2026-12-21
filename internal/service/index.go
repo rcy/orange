@@ -54,7 +54,17 @@ type Item struct {
 	Branch    *Branch      `json:"branch,omitempty"` // as last pushed
 	Runs      []RunInfo    `json:"runs"`             // agent runs, oldest first
 
+	// Link is where the item came from outside orange, if it did.
+	Link *Link `json:"link,omitempty"`
+
 	runIDs []uuid.UUID
+	refs   map[string]bool // what it has taken in from outside orange
+}
+
+// Link is an item's origin outside orange: a Tangled issue.
+type Link struct {
+	Ref string `json:"ref"`           // its at-uri
+	URL string `json:"url,omitempty"` // where people see it
 }
 
 // Branch is an item's branch as last pushed to the repo's remote.
@@ -119,6 +129,7 @@ type index struct {
 	byName  map[string]uuid.UUID
 	items   map[uuid.UUID]*Item
 	runs    map[uuid.UUID]*RunInfo
+	byLink  map[string]uuid.UUID   // item origin ref -> item
 	accts   map[uuid.UUID]*Account // at most one
 	byRef   map[itemKey]uuid.UUID
 	lastNum map[uuid.UUID]int // by repo ID
@@ -129,7 +140,7 @@ func newIndex(wf workflow.Workflow, repoDir string) *index {
 	return &index{
 		wf: wf, repoDir: repoDir,
 		repos: map[uuid.UUID]*Repo{}, byName: map[string]uuid.UUID{},
-		items: map[uuid.UUID]*Item{}, byRef: map[itemKey]uuid.UUID{}, runs: map[uuid.UUID]*RunInfo{},
+		items: map[uuid.UUID]*Item{}, byRef: map[itemKey]uuid.UUID{}, runs: map[uuid.UUID]*RunInfo{}, byLink: map[string]uuid.UUID{},
 		accts:   map[uuid.UUID]*Account{},
 		lastNum: map[uuid.UUID]int{},
 	}
@@ -238,6 +249,11 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 			Title: e.Title, Body: e.Body, State: e.State,
 			Sections: []Section{}, History: []Change{}, Created: at, CreatedBy: e.Actor, Updated: at,
 		}
+		if e.Ref != "" {
+			it.Link = &Link{Ref: e.Ref, URL: linkURL(r, e.Ref)}
+			it.refs = map[string]bool{e.Ref: true}
+			x.byLink[e.Ref] = it.ID
+		}
 		x.items[it.ID] = it
 		x.byRef[itemKey{e.RepoID, e.Number}] = it.ID
 		if e.Number > x.lastNum[e.RepoID] {
@@ -263,9 +279,13 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		}
 	case domain.Transitioned:
 		it.State = e.To
+		it.remember(e.Ref)
 		it.History = append(it.History, Change{Seq: rec.Sequence, At: at, Signal: e.Signal, From: e.From, To: e.To, Actor: e.Actor})
 	case domain.SectionAppended:
 		it.Sections = append(it.Sections, Section{Section: e.Section, Actor: e.Actor, At: at})
+		it.remember(e.Ref)
+	case domain.RefHandled:
+		it.remember(e.Ref)
 	case domain.BranchPushed:
 		it.Branch = &Branch{Name: e.Branch, BaseSHA: e.BaseSHA, HeadSHA: e.HeadSHA, Remote: e.Remote, At: at}
 	default:
@@ -286,7 +306,11 @@ func (x *index) view(it *Item) Item {
 		b := *it.Branch
 		v.Branch = &b
 	}
-	v.runIDs = nil
+	v.runIDs, v.refs = nil, nil
+	if it.Link != nil {
+		l := *it.Link
+		v.Link = &l
+	}
 	v.Runs = make([]RunInfo, 0, len(it.runIDs))
 	for _, id := range it.runIDs {
 		v.Runs = append(v.Runs, *x.runs[id])
@@ -445,4 +469,43 @@ func (x *index) account() (Account, bool) {
 		return *a, true
 	}
 	return Account{}, false
+}
+
+func (it *Item) remember(ref string) {
+	if ref == "" {
+		return
+	}
+	if it.refs == nil {
+		it.refs = map[string]bool{}
+	}
+	it.refs[ref] = true
+}
+
+// linkURL is where people see the item an origin ref names: a Tangled
+// issue's page, for a ticket of a repo registered as owner/name on
+// Tangled.
+func linkURL(r *Repo, ref string) string {
+	const ticket = "/org.tangled.track.ticket/"
+	i := strings.LastIndex(ref, ticket)
+	if r.Forge != "tangled" || i < 0 {
+		return ""
+	}
+	return "https://tangled.org/" + r.Name + "/issues/" + ref[i+len(ticket):]
+}
+
+func (x *index) itemByRef(ref string) (Item, bool) {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	id, ok := x.byLink[ref]
+	if !ok {
+		return Item{}, false
+	}
+	return x.view(x.items[id]), true
+}
+
+func (x *index) hasRef(id uuid.UUID, ref string) bool {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	it, ok := x.items[id]
+	return ok && it.refs[ref]
 }

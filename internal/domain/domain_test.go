@@ -360,3 +360,30 @@ func TestRecordPushAndPrompts(t *testing.T) {
 		t.Errorf("prompt for an unknown stage: %v, want ErrInvalid", err)
 	}
 }
+
+// TestRefsOnce: what came from outside orange (an issue, a comment) is
+// taken in once, however often it is offered.
+func TestRefsOnce(t *testing.T) {
+	it := NewItem(uuid.New(), workflow.Default)
+	must(t, it, CreateItem{ID: it.ID, RepoID: repoID, Number: 9, Slug: "s", Title: "T", Actor: me, Ref: "at://repo/ticket/9"})
+	note := AppendSection{ID: it.ID, Section: Section{Kind: "comment", Body: "hi"}, Actor: me, Ref: "at://repo/comment/1"}
+	must(t, it, note)
+	if _, err := do(t, it, note); !errors.Is(err, ErrExists) {
+		t.Errorf("same comment twice: %v, want ErrExists", err)
+	}
+	fire := Fire{ID: it.ID, Signal: "start", Actor: me, Ref: "at://repo/comment/2"}
+	evs := must(t, it, fire)
+	if tr := evs[len(evs)-1].(Transitioned); tr.Ref != fire.Ref {
+		t.Errorf("transition ref = %q", tr.Ref)
+	}
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "abandon", Actor: me, Ref: fire.Ref}); !errors.Is(err, ErrExists) {
+		t.Errorf("same /fire twice: %v, want ErrExists", err)
+	}
+	must(t, it, MarkHandled{ID: it.ID, Ref: "at://repo/comment/3", Actor: engine})
+	if _, err := do(t, it, AppendSection{ID: it.ID, Section: Section{Kind: "comment", Body: "x"}, Actor: me, Ref: "at://repo/comment/3"}); !errors.Is(err, ErrExists) {
+		t.Errorf("a handled comment taken in again: %v, want ErrExists", err)
+	}
+	// Without a ref, nothing is deduplicated.
+	must(t, it, AppendSection{ID: it.ID, Section: Section{Kind: "note", Body: "a"}, Actor: me})
+	must(t, it, AppendSection{ID: it.ID, Section: Section{Kind: "note", Body: "a"}, Actor: me})
+}

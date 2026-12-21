@@ -21,6 +21,9 @@ type ItemCreated struct {
 	Body   string    `json:"body"`
 	State  string    `json:"state"`
 	Actor  Actor     `json:"actor"`
+	// Ref is where the item came from outside orange, if it did: a
+	// Tangled issue's at-uri.
+	Ref string `json:"ref,omitempty"`
 }
 
 // ItemFieldSet: one of ItemFields changed.
@@ -36,6 +39,7 @@ type Transitioned struct {
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Actor  Actor  `json:"actor"`
+	Ref    string `json:"ref,omitempty"` // what fired it, if outside orange (a /fire comment's at-uri)
 }
 
 // BranchPushed: the item's branch was pushed to the repo's remote, at
@@ -52,7 +56,15 @@ type BranchPushed struct {
 // SectionAppended: a section was added to the item's text.
 type SectionAppended struct {
 	Section
-	Actor Actor `json:"actor"`
+	Actor Actor  `json:"actor"`
+	Ref   string `json:"ref,omitempty"` // what it came from, if outside orange (a comment's at-uri)
+}
+
+// RefHandled: something from outside orange (a comment) was dealt with
+// without changing the item (a refused /fire, answered with a reply).
+type RefHandled struct {
+	Ref   string `json:"ref"`
+	Actor Actor  `json:"actor"`
 }
 
 // Section is a titled part of an item's text after its body: a plan,
@@ -77,6 +89,7 @@ type CreateItem struct {
 	Title  string
 	Body   string
 	Actor  Actor
+	Ref    string
 }
 
 func (c CreateItem) AggregateID() uuid.UUID { return c.ID }
@@ -101,6 +114,7 @@ type Fire struct {
 	Actor       Actor
 	ExpectState string
 	Note        *Section
+	Ref         string // what this came from, if outside orange; refused if seen before
 }
 
 func (c Fire) AggregateID() uuid.UUID { return c.ID }
@@ -119,7 +133,17 @@ type AppendSection struct {
 	ID      uuid.UUID
 	Section Section
 	Actor   Actor
+	Ref     string // what this came from, if outside orange; refused if seen before
 }
+
+// MarkHandled records that Ref was dealt with without changing the item.
+type MarkHandled struct {
+	ID    uuid.UUID
+	Ref   string
+	Actor Actor
+}
+
+func (c MarkHandled) AggregateID() uuid.UUID { return c.ID }
 
 func (c AppendSection) AggregateID() uuid.UUID { return c.ID }
 
@@ -130,6 +154,27 @@ type Item struct {
 	Created bool
 	ItemCreated
 	Test, Base string
+	// refs is everything from outside orange the item has taken in, so
+	// that nothing is taken in twice.
+	refs map[string]bool
+}
+
+// seen refuses a ref the item has already taken in.
+func (it *Item) seen(ref string) error {
+	if ref != "" && it.refs[ref] {
+		return fmt.Errorf("%s was already taken in: %w", ref, ErrExists)
+	}
+	return nil
+}
+
+func (it *Item) remember(ref string) {
+	if ref == "" {
+		return
+	}
+	if it.refs == nil {
+		it.refs = map[string]bool{}
+	}
+	it.refs[ref] = true
 }
 
 // NewItem returns the empty Item aggregate for id, following wf.
@@ -152,7 +197,18 @@ func (it *Item) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		}
 		return []evoke.Event{ItemFieldSet{Key: c.Key, Value: c.Value, Actor: c.Actor}}, nil
 	case Fire:
+		if err := it.seen(c.Ref); err != nil {
+			return nil, err
+		}
 		return it.fire(c)
+	case MarkHandled:
+		if c.Ref == "" {
+			return nil, fmt.Errorf("nothing to mark handled: %w", ErrInvalid)
+		}
+		if err := it.seen(c.Ref); err != nil {
+			return nil, err
+		}
+		return []evoke.Event{RefHandled{Ref: c.Ref, Actor: c.Actor}}, nil
 	case RecordPush:
 		if c.Actor.Kind != KindEngine {
 			return nil, fmt.Errorf("only the engine pushes branches: %w", ErrNotAllowed)
@@ -162,11 +218,14 @@ func (it *Item) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		}
 		return []evoke.Event{BranchPushed{Branch: c.Branch, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Remote: c.Remote, Actor: c.Actor}}, nil
 	case AppendSection:
+		if err := it.seen(c.Ref); err != nil {
+			return nil, err
+		}
 		sec, err := checkSection(c.Section)
 		if err != nil {
 			return nil, err
 		}
-		return []evoke.Event{SectionAppended{Section: sec, Actor: c.Actor}}, nil
+		return []evoke.Event{SectionAppended{Section: sec, Actor: c.Actor, Ref: c.Ref}}, nil
 	}
 	return nil, fmt.Errorf("item: unknown command %T", cmd)
 }
@@ -183,7 +242,7 @@ func (it *Item) create(c CreateItem) ([]evoke.Event, error) {
 	}
 	return []evoke.Event{ItemCreated{
 		RepoID: c.RepoID, Number: c.Number, Slug: c.Slug, Title: c.Title, Body: c.Body,
-		State: it.WF.States[0].Name, Actor: c.Actor,
+		State: it.WF.States[0].Name, Actor: c.Actor, Ref: c.Ref,
 	}}, nil
 }
 
@@ -212,7 +271,7 @@ func (it *Item) fire(c Fire) ([]evoke.Event, error) {
 		}
 		evs = append(evs, SectionAppended{Section: sec, Actor: c.Actor})
 	}
-	return append(evs, Transitioned{Signal: c.Signal, From: from, To: to, Actor: c.Actor}), nil
+	return append(evs, Transitioned{Signal: c.Signal, From: from, To: to, Actor: c.Actor, Ref: c.Ref}), nil
 }
 
 func kindOrNobody(kind string) string {
@@ -239,6 +298,7 @@ func (it *Item) Apply(e evoke.Event) error {
 	case ItemCreated:
 		it.Created = true
 		it.ItemCreated = e
+		it.remember(e.Ref)
 	case ItemFieldSet:
 		switch e.Key {
 		case "title":
@@ -250,7 +310,12 @@ func (it *Item) Apply(e evoke.Event) error {
 		}
 	case Transitioned:
 		it.State = e.To
-	case SectionAppended, BranchPushed:
+		it.remember(e.Ref)
+	case SectionAppended:
+		it.remember(e.Ref)
+	case RefHandled:
+		it.remember(e.Ref)
+	case BranchPushed:
 		// Text and push records; the aggregate's decisions don't depend on them.
 	default:
 		return fmt.Errorf("item: unknown event %T", e)

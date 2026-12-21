@@ -562,3 +562,57 @@ func TestAccountLogin(t *testing.T) {
 	}
 	s.Close()
 }
+
+// TestRefs: items and comments from Tangled are taken in once, across a
+// restart too.
+func TestRefs(t *testing.T) {
+	home := t.TempDir()
+	s := open(t, home)
+	addRepo(t, s, tangledRemote(t))
+	issue := "at://did:plc:repo/org.tangled.track.ticket/9"
+	it, err := s.CreateItemAs("rcy.sh/test", "From an issue", "body", me, ItemOrigin{Number: 9, Ref: issue})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Number != 9 || it.Link == nil || it.Link.Ref != issue || it.Link.URL != "https://tangled.org/rcy.sh/test/issues/9" {
+		t.Errorf("item = %+v, link %+v", it, it.Link)
+	}
+	if _, err := s.CreateItemAs("rcy.sh/test", "Again", "", me, ItemOrigin{Number: 10, Ref: issue}); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("same issue twice: %v, want ErrExists", err)
+	}
+	if _, err := s.CreateItemAs("rcy.sh/test", "Taken", "", me, ItemOrigin{Number: 9, Ref: issue + "x"}); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("number taken: %v, want ErrExists", err)
+	}
+	if n, _ := s.CreateItem("rcy.sh/test", "Plain", "", me); n.Number != 10 {
+		t.Errorf("next number after 9 = %d", n.Number)
+	}
+	if got, ok := s.ItemByRef(issue); !ok || got.Number != 9 {
+		t.Errorf("ItemByRef = %+v, %v", got, ok)
+	}
+
+	c1, c2 := "at://did:plc:repo/org.tangled.feed.comment/1", "at://did:plc:repo/org.tangled.feed.comment/2"
+	if _, err := s.AppendSectionRef("rcy.sh/test", 9, domain.Section{Kind: "comment", Body: "hi"}, me, c1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FireRef("rcy.sh/test", 9, "start", me, "", nil, c2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FireRef("rcy.sh/test", 9, "abandon", me, "", nil, c2); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("same /fire twice: %v, want ErrExists", err)
+	}
+	if !s.HasRef(it.ID, c1) || !s.HasRef(it.ID, c2) || s.HasRef(it.ID, "at://other") {
+		t.Error("HasRef wrong")
+	}
+	s.Close()
+	s = open(t, home)
+	defer s.Close()
+	if !s.HasRef(it.ID, c1) || !s.HasRef(it.ID, c2) {
+		t.Error("refs forgotten after a restart")
+	}
+	if _, err := s.AppendSectionRef("rcy.sh/test", 9, domain.Section{Kind: "comment", Body: "hi"}, me, c1); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("a comment taken in again after a restart: %v, want ErrExists", err)
+	}
+	if _, err := s.MarkHandled("rcy.sh/test", 9, "at://did:plc:repo/org.tangled.feed.comment/3", me); err != nil || !s.HasRef(it.ID, "at://did:plc:repo/org.tangled.feed.comment/3") {
+		t.Errorf("MarkHandled: %v", err)
+	}
+}
