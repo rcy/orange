@@ -109,15 +109,15 @@ func TestWalk(t *testing.T) {
 		{"revise", me, "plan"},
 		{"start", engine, "planning"},
 		{"done", engine, "plan-review"},
-		{"approve", me, "build"},
-		{"start", engine, "building"},
-		{"blocked", engine, "build-blocked"},
-		{"retry", me, "build"},
-		{"start", engine, "building"},
-		{"done", engine, "review"},
-		{"revise", me, "build"},
-		{"start", engine, "building"},
-		{"done", engine, "review"},
+		{"approve", me, "code"},
+		{"start", engine, "coding"},
+		{"blocked", engine, "code-blocked"},
+		{"retry", me, "code"},
+		{"start", engine, "coding"},
+		{"done", engine, "code-review"},
+		{"revise", me, "code"},
+		{"start", engine, "coding"},
+		{"done", engine, "code-review"},
 		{"merged", engine, "done"},
 	} {
 		from := it.State
@@ -174,7 +174,7 @@ func TestMergedByEither(t *testing.T) {
 	if _, err := do(t, it, Fire{ID: it.ID, Event: "revise", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("engine revises: %v, want ErrNotAllowed", err)
 	}
-	must(t, it, Fire{ID: it.ID, Event: "merged", Actor: me, ExpectState: "review"})
+	must(t, it, Fire{ID: it.ID, Event: "merged", Actor: me, ExpectState: "code-review"})
 	if it.State != "done" {
 		t.Errorf("after merged: %s", it.State)
 	}

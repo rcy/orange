@@ -5,7 +5,7 @@
 //
 // Each state has an owner, who acts next on items in it: a human (you:
 // approve a plan, answer questions, review a branch) or the engine (plan,
-// build, notice a merge). Each transition says who may fire its event; by
+// code, notice a merge). Each transition says who may fire its event; by
 // default that's the owner of the state it leaves, but some are shared:
 // the engine fires merged when it sees a branch land, and you can too.
 //
@@ -55,7 +55,7 @@ func edge(from, event, to string, by ...string) Transition {
 }
 
 // Default is the orange service's workflow. Review and merge happen on the
-// forge: a built item waits in review until its branch has landed, which
+// forge: a coded item waits in code-review until its branch has landed, which
 // the engine detects (or you say, with merged).
 var Default = Workflow{
 	States: []State{
@@ -64,11 +64,11 @@ var Default = Workflow{
 		{Name: "planning", Owner: Engine},
 		{Name: "plan-blocked", Owner: Human, Hint: "see why planning failed"},
 		{Name: "plan-review", Owner: Human, Hint: "review the plan"},
-		{Name: "build", Owner: Engine},
+		{Name: "code", Owner: Engine},
 		{Name: "split", Owner: Engine},
-		{Name: "building", Owner: Engine},
-		{Name: "build-blocked", Owner: Human, Hint: "answer the questions"},
-		{Name: "review", Owner: Human, Hint: "review and merge the branch on the forge"},
+		{Name: "coding", Owner: Engine},
+		{Name: "code-blocked", Owner: Human, Hint: "answer the questions"},
+		{Name: "code-review", Owner: Human, Hint: "review and merge the branch on the forge"},
 		{Name: Final},
 	},
 	Transitions: []Transition{
@@ -77,16 +77,16 @@ var Default = Workflow{
 		edge("planning", "done", "plan-review"),
 		edge("planning", "fail", "plan-blocked"),
 		edge("plan-blocked", "retry", "plan"),
-		edge("plan-review", "approve", "build"),
+		edge("plan-review", "approve", "code"),
 		edge("plan-review", "revise", "plan"),
-		edge("build", "start", "building"),
-		edge("build", "split", "split"), // unused until splits return (stage 3)
-		edge("build", "fail", "build-blocked"),
-		edge("building", "done", "review"),
-		edge("building", "blocked", "build-blocked"),
-		edge("build-blocked", "retry", "build"),
-		edge("review", "revise", "build"),
-		edge("review", "merged", Final, Engine, Human),
+		edge("code", "start", "coding"),
+		edge("code", "split", "split"), // unused until splits return (stage 3)
+		edge("code", "fail", "code-blocked"),
+		edge("coding", "done", "code-review"),
+		edge("coding", "blocked", "code-blocked"),
+		edge("code-blocked", "retry", "code"),
+		edge("code-review", "revise", "code"),
+		edge("code-review", "merged", Final, Engine, Human),
 		edge("split", "done", Final),
 	},
 }

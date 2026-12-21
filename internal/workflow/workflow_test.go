@@ -18,17 +18,17 @@ func TestWorkflowNext(t *testing.T) {
 		{"planning", "done", "plan-review"},
 		{"planning", "fail", "plan-blocked"},
 		{"plan-blocked", "retry", "plan"},
-		{"plan-review", "approve", "build"},
-		{"building", "done", "review"},
-		{"review", "revise", "build"},
-		{"review", "merged", "done"},
+		{"plan-review", "approve", "code"},
+		{"coding", "done", "code-review"},
+		{"code-review", "revise", "code"},
+		{"code-review", "merged", "done"},
 		{"split", "done", "done"},
 	} {
 		if got, ok := w.Next(c.from, c.event); !ok || got != c.to {
 			t.Errorf("Next(%s, %s) = %q, %v; want %q", c.from, c.event, got, ok, c.to)
 		}
 	}
-	for _, gone := range []string{"build-review", "merge", "merge-blocked"} {
+	for _, gone := range []string{"build", "building", "build-blocked", "review", "build-review", "merge", "merge-blocked"} {
 		if _, ok := w.State(gone); ok {
 			t.Errorf("state %s is still in Default", gone)
 		}
@@ -51,18 +51,18 @@ func TestAllowed(t *testing.T) {
 		{"draft", "start", Engine, false},
 		{"plan", "start", Engine, true},
 		{"plan", "start", Human, false},
-		{"review", "revise", Human, true},
-		{"review", "revise", Engine, false},
-		{"review", "merged", Engine, true}, // the merge detector
-		{"review", "merged", Human, true},  // you, by hand
-		{"review", "nonsense", Human, false},
+		{"code-review", "revise", Human, true},
+		{"code-review", "revise", Engine, false},
+		{"code-review", "merged", Engine, true}, // the merge detector
+		{"code-review", "merged", Human, true},  // you, by hand
+		{"code-review", "nonsense", Human, false},
 		{"done", "start", Human, false},
 	} {
 		if got := w.Allowed(c.from, c.event, c.kind); got != c.want {
 			t.Errorf("Allowed(%s, %s, %s) = %v, want %v", c.from, c.event, c.kind, got, c.want)
 		}
 	}
-	if got := w.Who("review", "merged"); len(got) != 2 {
+	if got := w.Who("code-review", "merged"); len(got) != 2 {
 		t.Errorf("Who(review, merged) = %v", got)
 	}
 	if got := w.Who("plan", "start"); len(got) != 1 || got[0] != Engine {
