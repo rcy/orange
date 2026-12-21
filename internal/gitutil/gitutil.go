@@ -113,46 +113,57 @@ func WipCommit(wt, slug string) (string, error) {
 	return Run(wt, "rev-parse", "--short", "HEAD")
 }
 
-// SyncWithBase merges the base branch into the worktree's branch if the
-// branch is behind it. It returns a description of what it merged (or ""
-// if already up to date). On a conflict it aborts the merge, leaving the
-// worktree as it was, and returns a markdown note for the human instead,
-// ending with the event (retry) that sends the item back.
+// SyncWithBase merges the local base branch into the worktree's branch, as
+// SyncWithRef does, for the legacy queue: a conflict note ends with adding
+// "/<retry>" to the item.
 func SyncWithBase(wt, base, branch, retry string) (merged, conflict string, err error) {
 	if _, err := Run(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); err != nil {
 		return "", "", fmt.Errorf("base branch %q does not exist (set `base:` in the frontmatter)", base)
 	}
-	if exec.Command("git", "-C", wt, "merge-base", "--is-ancestor", base, "HEAD").Run() == nil {
-		return "", "", nil // already contains everything on base
+	return SyncWithRef(wt, base, branch, fmt.Sprintf("Then add `/%s` at the end of this file.", retry))
+}
+
+// SyncWithRef merges ref (a branch, or a remote-tracking branch such as
+// origin/main) into the worktree's branch if the branch is behind it. It
+// returns a description of what it merged (or "" if already up to date). On
+// a conflict it aborts the merge, leaving the worktree as it was, and
+// returns a markdown note for the human instead, ending with resume: what to
+// do once it's resolved.
+func SyncWithRef(wt, ref, branch, resume string) (merged, conflict string, err error) {
+	if _, err := Run(wt, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+		return "", "", fmt.Errorf("%s does not exist", ref)
 	}
-	commits, err := Run(wt, "log", "--oneline", "-n", "20", "HEAD.."+base)
+	if exec.Command("git", "-C", wt, "merge-base", "--is-ancestor", ref, "HEAD").Run() == nil {
+		return "", "", nil // already contains everything on ref
+	}
+	commits, err := Run(wt, "log", "--oneline", "-n", "20", "HEAD.."+ref)
 	if err != nil {
 		return "", "", err
 	}
 	n := len(strings.Split(commits, "\n"))
 
-	msg := fmt.Sprintf("Merge %s into %s", base, branch)
-	out, mergeErr := exec.Command("git", "-C", wt, "merge", "--no-edit", "-m", msg, base).CombinedOutput()
+	msg := fmt.Sprintf("Merge %s into %s", ref, branch)
+	out, mergeErr := exec.Command("git", "-C", wt, "merge", "--no-edit", "-m", msg, ref).CombinedOutput()
 	if mergeErr == nil {
-		return fmt.Sprintf("merged %d commit(s) from %s into %s", n, base, branch), "", nil
+		return fmt.Sprintf("merged %d commit(s) from %s into %s", n, ref, branch), "", nil
 	}
 
 	files, _ := Run(wt, "diff", "--name-only", "--diff-filter=U")
 	if abortErr := exec.Command("git", "-C", wt, "merge", "--abort").Run(); abortErr != nil {
-		return "", "", fmt.Errorf("merging %s failed, and `git merge --abort` also failed (%v); check %s by hand:\n\n```text\n%s\n```", base, abortErr, wt, Tail(string(out), 40))
+		return "", "", fmt.Errorf("merging %s failed, and `git merge --abort` also failed (%v); check %s by hand:\n\n```text\n%s\n```", ref, abortErr, wt, Tail(string(out), 40))
 	}
 	if files == "" { // failed for a reason other than conflicts
-		return "", "", fmt.Errorf("merging %s into %s failed (aborted):\n\n```text\n%s\n```", base, branch, Tail(string(out), 40))
+		return "", "", fmt.Errorf("merging %s into %s failed (aborted):\n\n```text\n%s\n```", ref, branch, Tail(string(out), 40))
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "`%s` has moved on since this branch was made, and merging it into `%s` conflicts in:\n\n", base, branch)
+	fmt.Fprintf(&b, "`%s` has moved on since this branch was made, and merging it into `%s` conflicts in:\n\n", ref, branch)
 	for _, f := range strings.Split(files, "\n") {
 		fmt.Fprintf(&b, "- `%s`\n", f)
 	}
-	fmt.Fprintf(&b, "\nCommits on `%s` not yet on the branch (newest first, up to 20):\n\n```text\n%s\n```\n\n", base, commits)
-	fmt.Fprintf(&b, "tick aborted the merge, so the worktree is as it was and the agent did not run. To resolve it:\n\n")
-	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\nThen add `/%s` at the end of this file.", wt, base, retry)
+	fmt.Fprintf(&b, "\nCommits on `%s` not yet on the branch (newest first, up to 20):\n\n```text\n%s\n```\n\n", ref, commits)
+	fmt.Fprintf(&b, "The merge was aborted, so the worktree is as it was and the agent did not run. To resolve it:\n\n")
+	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\n%s", wt, ref, resume)
 	return "", b.String(), nil
 }
 

@@ -1,0 +1,239 @@
+package gitutil
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// sh runs git with args in dir (or anywhere, if dir is ""), failing the test
+// on error, and returns its trimmed output.
+func sh(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	if dir != "" {
+		args = append([]string{"-C", dir}, args...)
+	}
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// world is a bare remote with a.txt on main, orange's clone of it, and a
+// person's clone ("mine") to act on the remote as a forge would.
+type world struct {
+	remote, clone, mine, dir string
+}
+
+func newWorld(t *testing.T) world {
+	t.Helper()
+	dir := t.TempDir()
+	w := world{remote: filepath.Join(dir, "remote.git"), clone: filepath.Join(dir, "clone"), mine: filepath.Join(dir, "mine"), dir: dir}
+	sh(t, "", "init", "-q", "--bare", "-b", "main", w.remote)
+	sh(t, "", "clone", "-q", w.remote, w.mine)
+	write(t, filepath.Join(w.mine, "a.txt"), "one\n")
+	sh(t, w.mine, "add", "-A")
+	sh(t, w.mine, "commit", "-q", "-m", "first")
+	sh(t, w.mine, "push", "-q", "origin", "main")
+	if err := Clone("file://"+w.remote, "main", w.clone); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// work makes item branch orange/1-x in a worktree from origin/main, commits
+// a change to b.txt, pushes it, and returns the worktree, head and base.
+func (w world) work(t *testing.T) (wt, head, base string) {
+	t.Helper()
+	wt = filepath.Join(w.dir, "worktrees", "1-x")
+	if err := EnsureWorktreeFrom(w.clone, wt, "orange/1-x", "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(wt, "b.txt"), "the work\n")
+	sh(t, wt, "add", "-A")
+	sh(t, wt, "commit", "-q", "-m", "the work")
+	head, err := Push(wt, "orange/1-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err = MergeBase(wt, head, "origin/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wt, head, base
+}
+
+// land puts a commit on main in "mine" (made by do) and pushes it, then
+// fetches into orange's clone.
+func (w world) land(t *testing.T, do func()) {
+	t.Helper()
+	sh(t, w.mine, "fetch", "-q", "origin")
+	sh(t, w.mine, "checkout", "-q", "main")
+	sh(t, w.mine, "reset", "-q", "--hard", "origin/main")
+	do()
+	sh(t, w.mine, "push", "-q", "origin", "main")
+	if err := Fetch(w.clone); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPushAndWorktree(t *testing.T) {
+	w := newWorld(t)
+	wt, head, _ := w.work(t)
+	if got := sh(t, "", "--git-dir", w.remote, "rev-parse", "refs/heads/orange/1-x"); got != head {
+		t.Errorf("remote branch at %s, want %s", got, head)
+	}
+	// Reused as it is.
+	if err := EnsureWorktreeFrom(w.clone, wt, "orange/1-x", "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	// Lost locally (worktree and branch), recovered from origin.
+	sh(t, w.clone, "worktree", "remove", "--force", wt)
+	sh(t, w.clone, "branch", "-D", "orange/1-x")
+	Fetch(w.clone)
+	if err := EnsureWorktreeFrom(w.clone, wt, "orange/1-x", "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh(t, wt, "rev-parse", "HEAD"); got != head {
+		t.Errorf("recreated worktree at %s, want the pushed %s", got, head)
+	}
+	// Someone else pushed to the branch: the lease refuses to overwrite it.
+	sh(t, w.mine, "fetch", "-q", "origin")
+	sh(t, w.mine, "checkout", "-q", "-b", "theirs", "origin/orange/1-x")
+	write(t, filepath.Join(w.mine, "c.txt"), "theirs\n")
+	sh(t, w.mine, "add", "-A")
+	sh(t, w.mine, "commit", "-q", "-m", "theirs")
+	sh(t, w.mine, "push", "-q", "origin", "theirs:orange/1-x")
+	write(t, filepath.Join(wt, "b.txt"), "more\n")
+	sh(t, wt, "commit", "-q", "-am", "more")
+	if _, err := Push(wt, "orange/1-x"); err == nil {
+		t.Error("push over someone else's commit: want an error")
+	}
+}
+
+func TestIsMerged(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		land func(w world, head string)
+		want string
+	}{
+		{"unrelated change", func(w world, head string) {
+			write(t, filepath.Join(w.mine, "a.txt"), "two\n")
+			sh(t, w.mine, "commit", "-q", "-am", "unrelated")
+		}, ""},
+		{"merge commit", func(w world, head string) {
+			sh(t, w.mine, "fetch", "-q", "origin")
+			sh(t, w.mine, "merge", "-q", "--no-ff", "-m", "merge", "origin/orange/1-x")
+		}, "merged"},
+		{"squash", func(w world, head string) {
+			write(t, filepath.Join(w.mine, "a.txt"), "two\n") // main moved on first
+			sh(t, w.mine, "commit", "-q", "-am", "unrelated")
+			sh(t, w.mine, "fetch", "-q", "origin")
+			sh(t, w.mine, "merge", "-q", "--squash", "origin/orange/1-x")
+			sh(t, w.mine, "commit", "-q", "-m", "squashed")
+		}, "applied"},
+		{"patch applied", func(w world, head string) {
+			sh(t, w.mine, "fetch", "-q", "origin")
+			patch := sh(t, w.mine, "diff", "origin/main", "origin/orange/1-x")
+			write(t, filepath.Join(w.dir, "p.diff"), patch+"\n")
+			sh(t, w.mine, "apply", filepath.Join(w.dir, "p.diff"))
+			sh(t, w.mine, "add", "-A")
+			sh(t, w.mine, "commit", "-q", "-m", "applied by the forge")
+		}, "applied"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t)
+			_, head, base := w.work(t)
+			if ok, _, err := IsMerged(w.clone, head, base, "origin/main"); err != nil || ok {
+				t.Fatalf("before landing: %v, %v; want not merged", ok, err)
+			}
+			w.land(t, func() { c.land(w, head) })
+			ok, how, err := IsMerged(w.clone, head, base, "origin/main")
+			if err != nil || ok != (c.want != "") || how != c.want {
+				t.Errorf("IsMerged = %v %q, %v; want %q", ok, how, err, c.want)
+			}
+		})
+	}
+}
+
+func TestSyncWithRef(t *testing.T) {
+	w := newWorld(t)
+	wt, _, _ := w.work(t)
+	// main moves without conflict: merged in.
+	w.land(t, func() {
+		write(t, filepath.Join(w.mine, "a.txt"), "two\n")
+		sh(t, w.mine, "commit", "-q", "-am", "main moves")
+	})
+	merged, conflict, err := SyncWithRef(wt, "origin/main", "orange/1-x", "Then run `orange retry 1`.")
+	if err != nil || conflict != "" || !strings.Contains(merged, "merged 1 commit(s) from origin/main") {
+		t.Fatalf("sync = %q, %q, %v", merged, conflict, err)
+	}
+	if merged, _, _ := SyncWithRef(wt, "origin/main", "orange/1-x", ""); merged != "" {
+		t.Errorf("second sync merged %q, want nothing", merged)
+	}
+	// main changes b.txt too: a conflict, aborted, with the resume line.
+	w.land(t, func() {
+		write(t, filepath.Join(w.mine, "b.txt"), "theirs\n")
+		sh(t, w.mine, "add", "-A")
+		sh(t, w.mine, "commit", "-q", "-m", "conflicting")
+	})
+	_, conflict, err = SyncWithRef(wt, "origin/main", "orange/1-x", "Then run `orange retry 1`.")
+	if err != nil || !strings.Contains(conflict, "- `b.txt`") || !strings.HasSuffix(conflict, "Then run `orange retry 1`.") {
+		t.Errorf("conflict = %q, %v", conflict, err)
+	}
+	if st := sh(t, wt, "status", "--porcelain"); st != "" {
+		t.Errorf("worktree not clean after the aborted merge:\n%s", st)
+	}
+	if _, _, err := SyncWithRef(wt, "origin/nope", "orange/1-x", ""); err == nil {
+		t.Error("missing ref: want an error")
+	}
+}
+
+func TestCleanup(t *testing.T) {
+	w := newWorld(t)
+	wt, head, _ := w.work(t)
+	Fetch(w.clone)
+	notes := strings.Join(Cleanup(w.clone, wt, "orange/1-x", head), "\n")
+	if !strings.Contains(notes, "Removed the worktree") || !strings.Contains(notes, "Deleted `orange/1-x` on the remote") {
+		t.Errorf("notes:\n%s", notes)
+	}
+	if _, err := os.Stat(wt); err == nil {
+		t.Error("worktree still there")
+	}
+	if out, _ := exec.Command("git", "--git-dir", w.remote, "branch", "--list", "orange/1-x").Output(); len(out) != 0 {
+		t.Error("remote branch still there")
+	}
+
+	// The remote branch moved since orange pushed: kept.
+	wt, head, _ = w.work(t)
+	sh(t, w.mine, "fetch", "-q", "origin")
+	sh(t, w.mine, "checkout", "-q", "-B", "theirs", "origin/orange/1-x")
+	write(t, filepath.Join(w.mine, "c.txt"), "theirs\n")
+	sh(t, w.mine, "add", "-A")
+	sh(t, w.mine, "commit", "-q", "-m", "theirs")
+	sh(t, w.mine, "push", "-q", "origin", "theirs:orange/1-x")
+	Fetch(w.clone)
+	notes = strings.Join(Cleanup(w.clone, wt, "orange/1-x", head), "\n")
+	if !strings.Contains(notes, "Kept `orange/1-x` on the remote") {
+		t.Errorf("notes:\n%s", notes)
+	}
+
+	// Already deleted by the forge.
+	sh(t, "", "--git-dir", w.remote, "branch", "-D", "orange/1-x")
+	Fetch(w.clone)
+	notes = strings.Join(Cleanup(w.clone, wt, "orange/1-x", head), "\n")
+	if !strings.Contains(notes, "already gone") {
+		t.Errorf("notes:\n%s", notes)
+	}
+}
