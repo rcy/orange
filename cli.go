@@ -21,6 +21,7 @@ import (
 	"orange/internal/client"
 	"orange/internal/domain"
 	"orange/internal/engine"
+	"orange/internal/forge"
 	"orange/internal/remote"
 	"orange/internal/service"
 	"orange/internal/tangled"
@@ -72,6 +73,8 @@ func runServe(args []string) {
 	interval := fs.Duration("interval", time.Minute, "how often to check the remotes for merged branches")
 	noEngine := fs.Bool("no-engine", false, "serve the API only; run no agents (for debugging)")
 	claude := fs.String("claude", "claude", "the claude binary")
+	tangledEvery := fs.Duration("tangled-interval", 15*time.Second, "how often to read Tangled for issues and comments")
+	noTangled := fs.Bool("no-tangled", false, "don't read Tangled (issues, comments, /fire)")
 	parse(fs, args)
 	h := home()
 	svc, err := service.Open(h)
@@ -93,10 +96,19 @@ func runServe(args []string) {
 		eng := engine.New(svc, engine.Config{Claude: *claude, Budget: *budget, Interval: *interval})
 		go func() { engineDone <- eng.Run(ctx) }()
 	}
+	pollDone := make(chan error, 1)
+	if *noTangled {
+		pollDone <- nil
+	} else {
+		log.Printf("reading Tangled every %s for issues assigned to orange", *tangledEvery)
+		p := forge.New(svc, *tangledEvery)
+		go func() { pollDone <- p.Run(ctx) }()
+	}
 	serveErr := api.Serve(ctx, svc)
 	stop() // if the API failed, stop the engine too
 	log.Print("stopping (waiting for any agent run in progress to be stopped)")
 	<-engineDone
+	<-pollDone
 	if serveErr != nil {
 		svc.Close()
 		fatalf("%v", serveErr)

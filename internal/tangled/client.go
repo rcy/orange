@@ -205,6 +205,16 @@ func (c *Client) Handle(ctx context.Context, did string) string {
 	return h
 }
 
+// KnowHandle tells the client did's handle, so Handle needn't look it up.
+func (c *Client) KnowHandle(did, handle string) {
+	c.handlesMu.Lock()
+	if c.handles == nil {
+		c.handles = map[string]string{}
+	}
+	c.handles[did] = handle
+	c.handlesMu.Unlock()
+}
+
 // Replied reports whether the signed-in account has replied to comment
 // (on subject).
 func (c *Client) Replied(ctx context.Context, subject, comment string) (bool, error) {

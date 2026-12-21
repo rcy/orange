@@ -20,6 +20,13 @@ func Markdown(it Item) string {
 	if it.Owner != "" {
 		fmt.Fprintf(&b, "owner: %s\n", it.Owner)
 	}
+	if it.Link != nil {
+		if it.Link.URL != "" {
+			fmt.Fprintf(&b, "issue: %s\n", it.Link.URL)
+		} else {
+			fmt.Fprintf(&b, "from: %s\n", it.Link.Ref)
+		}
+	}
 	if it.Test != "" {
 		fmt.Fprintf(&b, "test: %s\n", it.Test)
 	}

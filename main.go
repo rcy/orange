@@ -51,6 +51,8 @@
 //	internal/agent       sandboxed claude -p runs (agenttest: a fake for tests)
 //	internal/gitutil     git: clones, worktrees, sync, push, merge detection
 //	internal/transcript  agent messages as readable lines
+//	internal/tangled     Tangled: reads through its index, writes as orange's account
+//	internal/forge       taking work in from Tangled: issues, comments, /fire
 //	internal/api         the HTTP API on the service's unix socket
 //	internal/client      the API client the CLI uses
 package main
@@ -64,8 +66,9 @@ import (
 const usage = `usage: orange <command> [flags]
 
   serve              run the orange service, which plans and codes items with
-                     claude (keeps running; Ctrl-C to stop; -budget, -interval,
-                     -no-engine)
+                     claude, and reads Tangled for issues assigned to orange
+                     (keeps running; Ctrl-C to stop; -budget, -interval,
+                     -tangled-interval, -no-engine, -no-tangled)
   init <remote>      register a repo: owner/name on Tangled, or a git URL
                      (-base branch, default the remote's HEAD; -test command)
   repos              list the registered repos
