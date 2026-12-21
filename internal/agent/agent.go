@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -36,10 +35,8 @@ type Run struct {
 	Ctx       context.Context       // if set, the agent is stopped when it's done
 	Bin       string                // the claude binary (default "claude"; tests use a fake)
 	Dir       string                // working directory
-	Input     string                // text piped on stdin (the item), if Stdin isn't set
-	Stdin     string                // a file piped on stdin instead (the legacy queue)
+	Input     string                // text piped on stdin (the item)
 	Prompt    string                // passed as the -p argument
-	LogPath   string                // if set, stream-json output is copied here (the legacy queue)
 	OnMessage func(json.RawMessage) // if set, called with each stream-json message as it arrives
 	Tools     []string              // built-in tools that may exist (--tools)
 	InitExtra []string              // tools other flags add (e.g. StructuredOutput)
@@ -49,8 +46,7 @@ type Run struct {
 }
 
 // Start runs claude in an explicitly minimal environment, hands each
-// stream-json message to OnMessage (and the log, if any), and returns the
-// final result event.
+// stream-json message to OnMessage, and returns the final result event.
 //
 //	--restricted          ignore user/project/local settings (inherited allow
 //	                      rules); confine file tools to the working directory
@@ -85,26 +81,7 @@ func (r Run) Start() (*Event, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 5 * time.Second
 
-	if r.Stdin != "" {
-		in, err := os.Open(r.Stdin)
-		if err != nil {
-			return nil, err
-		}
-		defer in.Close()
-		cmd.Stdin = in
-	} else {
-		cmd.Stdin = strings.NewReader(r.Input)
-	}
-
-	var logFile io.Writer = io.Discard
-	if r.LogPath != "" {
-		f, err := os.Create(r.LogPath)
-		if err != nil {
-			return nil, err
-		}
-		defer f.Close()
-		logFile = f
-	}
+	cmd.Stdin = strings.NewReader(r.Input)
 
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -140,7 +117,6 @@ func (r Run) Start() (*Event, error) {
 	for {
 		line, readErr := br.ReadBytes('\n')
 		if len(line) > 0 {
-			logFile.Write(line)
 			msg := bytes.TrimSpace(line)
 			if r.OnMessage != nil && json.Valid(msg) {
 				r.OnMessage(json.RawMessage(append([]byte{}, msg...)))

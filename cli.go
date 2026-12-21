@@ -203,8 +203,8 @@ func runStatus(args []string) {
 			}
 			fmt.Printf("  #%-4d %-14s %-7s %s%s\n", it.Number, it.State, owner, it.Title, detail(it))
 			if it.Waiting {
-				waiting = append(waiting, fmt.Sprintf("  %s#%d %s: fire %s",
-					it.Repo, it.Number, it.State, strings.Join(it.Events, " or ")))
+				waiting = append(waiting, fmt.Sprintf("  %s#%d %s: %s, then fire %s",
+					it.Repo, it.Number, it.State, it.Hint, strings.Join(it.Events, " or ")))
 			}
 		}
 	}
@@ -249,7 +249,7 @@ func runFire(args []string) {
 	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
 	note := fs.String("m", "", "a note recorded with the move (feedback with revise, answers with retry)")
 	expect := fs.String("expect", "", "fail unless the item is in this state")
-	as := fs.String("as", domain.KindHuman, "fire as human or engine (engine: to drive tick states by hand)")
+	as := fs.String("as", domain.KindHuman, "fire as human or engine (engine: to drive the engine's states by hand)")
 	pos := parse(fs, args)
 	if len(pos) != 2 {
 		fatalf("usage: orange fire N <event> [-m note] [-expect state] [-as engine]")

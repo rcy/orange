@@ -1,5 +1,6 @@
-// Package gitutil runs git and manages the worktrees orange works in; it
-// knows nothing about queue items.
+// Package gitutil runs git for the orange service: its clones of the repos
+// it works on, and the per-item worktrees made from them. It knows nothing
+// about items.
 package gitutil
 
 import (
@@ -28,75 +29,6 @@ func Run(dir string, args ...string) (string, error) {
 	return strings.TrimRight(string(out), "\n"), nil
 }
 
-// WriteBranchDiff saves `git diff <base> HEAD` in the worktree to path (the
-// same range as the branch's file list). It runs git directly rather than
-// through Run, which trims the patch's trailing newline. Binary files show
-// as "Binary files differ": the diff is for reading, not applying. Nothing is
-// written if git fails.
-func WriteBranchDiff(wt, base, path string) error {
-	out, err := exec.Command("git", "-C", wt, "diff", "--no-color", "--no-ext-diff", base, "HEAD").Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return fmt.Errorf("git diff %s HEAD: %w: %s", base, err, strings.TrimSpace(string(ee.Stderr)))
-		}
-		return fmt.Errorf("git diff %s HEAD: %w", base, err)
-	}
-	return os.WriteFile(path, out, 0o644)
-}
-
-// WorktreesDirName is the directory, at the top level of the target repo,
-// that worktrees live in. The leading dot keeps most test runners and build
-// tools out of it.
-const WorktreesDirName = ".worktrees"
-
-// WorktreePath returns <repo top level>/.worktrees/<slug>, and makes sure
-// the repo's local exclude file ignores .worktrees/ (that file is never
-// committed), so the worktrees don't show up in the main checkout's status.
-func WorktreePath(repo, slug string) (string, error) {
-	top, err := Run(repo, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", err
-	}
-	exclude, err := Run(repo, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
-	if err != nil {
-		return "", err
-	}
-	if err := EnsureLine(exclude, "/"+WorktreesDirName+"/"); err != nil {
-		return "", fmt.Errorf("adding %s to %s: %w", WorktreesDirName, exclude, err)
-	}
-	return filepath.Join(top, WorktreesDirName, slug), nil
-}
-
-// EnsureLine appends line to the file (creating it) unless it's already there.
-func EnsureLine(path, line string) error {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	for _, l := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(l) == line {
-			return nil
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	prefix := ""
-	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
-		prefix = "\n"
-	}
-	_, err = fmt.Fprintf(f, "%s%s\n", prefix, line)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
-}
-
 // WipCommit commits any uncommitted changes in the worktree as "wip: <slug>"
 // and returns the short sha, or "" if there was nothing to commit.
 func WipCommit(wt, slug string) (string, error) {
@@ -111,16 +43,6 @@ func WipCommit(wt, slug string) (string, error) {
 		return "", err
 	}
 	return Run(wt, "rev-parse", "--short", "HEAD")
-}
-
-// SyncWithBase merges the local base branch into the worktree's branch, as
-// SyncWithRef does, for the legacy queue: a conflict note ends with adding
-// "/<retry>" to the item.
-func SyncWithBase(wt, base, branch, retry string) (merged, conflict string, err error) {
-	if _, err := Run(wt, "rev-parse", "--verify", "--quiet", "refs/heads/"+base); err != nil {
-		return "", "", fmt.Errorf("base branch %q does not exist (set `base:` in the frontmatter)", base)
-	}
-	return SyncWithRef(wt, base, branch, fmt.Sprintf("Then add `/%s` at the end of this file.", retry))
 }
 
 // SyncWithRef merges ref (a branch, or a remote-tracking branch such as
@@ -165,24 +87,6 @@ func SyncWithRef(wt, ref, branch, resume string) (merged, conflict string, err e
 	fmt.Fprintf(&b, "The merge was aborted, so the worktree is as it was and the agent did not run. To resolve it:\n\n")
 	fmt.Fprintf(&b, "```sh\ncd %s\ngit merge %s\n# fix the conflicts, then\ngit commit\n```\n\n%s", wt, ref, resume)
 	return "", b.String(), nil
-}
-
-// EnsureWorktree reuses the item's worktree if it exists (a resumed item),
-// else creates it on the item's branch, creating the branch from the repo's
-// HEAD if needed.
-func EnsureWorktree(repo, wt, branch string) error {
-	if _, err := os.Stat(wt); err == nil {
-		if top, err := Run(wt, "rev-parse", "--show-toplevel"); err != nil || top != resolve(wt) {
-			return fmt.Errorf("%s exists but is not a git worktree", wt)
-		}
-		return nil
-	}
-	if _, err := Run(repo, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-		_, err := Run(repo, "worktree", "add", "-q", wt, branch)
-		return err
-	}
-	_, err := Run(repo, "worktree", "add", "-q", "-b", branch, wt, "HEAD")
-	return err
 }
 
 // RunTests runs testCmd with sh in dir and returns its combined output.

@@ -10,22 +10,19 @@
 // the engine fires merged when it sees a branch land, and you can too.
 //
 // The table could later be loaded from a file; for now it is Default.
-// Legacy is the old .orange/ queue's table, used by `orange legacy` until
-// that goes away.
 package workflow
 
 import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 )
 
 // State is one state of the workflow.
 type State struct {
-	Name  string // what the service, state: and # State lines use
-	Owner string // who acts next on items in it: "human" or "engine" ("tick" in Legacy); "" for a final state
-	Hint  string // for states waiting on a human: what to do (they're listed as waiting for you)
+	Name  string // the state's name, as events and the API use it
+	Owner string // who acts next on items in it: Human or Engine; "" for a final state
+	Hint  string // for states waiting on a human: what to do
 }
 
 // Who may fire a transition's event.
@@ -91,54 +88,9 @@ var Default = Workflow{
 	},
 }
 
-// Legacy is the file-based .orange/ queue's workflow (orange legacy run),
-// which merges into your checkout itself. It goes away with the legacy
-// queue.
-var Legacy = Workflow{
-	States: []State{
-		{Name: "draft", Owner: "human"},
-		{Name: "plan", Owner: "tick"},
-		{Name: "planning", Owner: "tick"},
-		{Name: "plan-review", Owner: "human", Hint: "review the plan"},
-		{Name: "build", Owner: "tick"},
-		{Name: "split", Owner: "tick"},
-		{Name: "building", Owner: "tick"},
-		{Name: "build-blocked", Owner: "human", Hint: "answer the questions"},
-		{Name: "build-review", Owner: "human", Hint: "review the branch"},
-		{Name: "merge", Owner: "tick"},
-		{Name: "merge-blocked", Owner: "human", Hint: "fix the merge"},
-		{Name: Final},
-	},
-	Transitions: []Transition{
-		edge("draft", "start", "plan"),
-		edge("plan", "start", "planning"),
-		edge("planning", "done", "plan-review"),
-		edge("planning", "fail", "plan"),
-		edge("plan-review", "approve", "build"),
-		edge("plan-review", "revise", "plan"),
-		edge("build", "start", "building"),
-		edge("build", "split", "split"),
-		edge("build", "fail", "build-blocked"),
-		edge("building", "done", "build-review"),
-		edge("building", "blocked", "build-blocked"),
-		edge("build-blocked", "retry", "build"),
-		edge("build-review", "approve", "merge"),
-		edge("build-review", "revise", "build"),
-		edge("merge", "done", Final),
-		edge("merge", "blocked", "merge-blocked"),
-		edge("merge-blocked", "retry", "merge"),
-		edge("split", "done", Final),
-	},
-}
-
-// OwnerKind is who acts on items in a state with owner: Human or Engine
-// (Legacy's "tick" is the engine), or "" for a final state.
-func OwnerKind(owner string) string {
-	if owner == "tick" {
-		return Engine
-	}
-	return owner
-}
+// OwnerKind is who acts on items in a state with owner: Human or Engine,
+// or "" for a final state.
+func OwnerKind(owner string) string { return owner }
 
 // Allowed reports whether an actor of kind may fire event in state from:
 // the transition's By, or else the owner of from.
@@ -204,21 +156,6 @@ func (w Workflow) Events(from string) []string {
 		}
 	}
 	return evs
-}
-
-// Hint renders the events valid in a state as "/a or /b".
-func (w Workflow) Hint(from string) string {
-	evs := w.Events(from)
-	if len(evs) == 0 {
-		return "no events leave " + from
-	}
-	for i, e := range evs {
-		evs[i] = "/" + e
-	}
-	if len(evs) == 1 {
-		return evs[0]
-	}
-	return strings.Join(evs[:len(evs)-1], ", ") + " or " + evs[len(evs)-1]
 }
 
 var eventName = regexp.MustCompile(`^\S+$`)

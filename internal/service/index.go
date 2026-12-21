@@ -40,9 +40,10 @@ type Item struct {
 	Title    string    `json:"title"`
 	Body     string    `json:"body"`
 	State    string    `json:"state"`
-	Owner    string    `json:"owner"`   // who acts next: human, engine, or "" when done
-	Waiting  bool      `json:"waiting"` // a human acts next
-	Events   []string  `json:"events"`  // the events valid in State
+	Owner    string    `json:"owner"`          // who acts next: human, engine, or "" when done
+	Waiting  bool      `json:"waiting"`        // a human acts next
+	Hint     string    `json:"hint,omitempty"` // when waiting: what to do
+	Events   []string  `json:"events"`         // the events valid in State
 	Test     string    `json:"test,omitempty"`
 	Base     string    `json:"base,omitempty"`
 	Sections []Section `json:"sections"`
@@ -278,6 +279,7 @@ func (x *index) view(it *Item) Item {
 	st, _ := x.wf.State(it.State)
 	v.Owner = workflow.OwnerKind(st.Owner)
 	v.Waiting = v.Owner == domain.KindHuman
+	v.Hint = st.Hint
 	v.Events = x.wf.Events(it.State)
 	if v.Events == nil {
 		v.Events = []string{}

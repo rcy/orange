@@ -1,16 +1,24 @@
 // orange — a headless orchestrator for AI-assisted work on git repos.
 //
 // The orange service (`orange serve`) is a long-running process that owns
-// all state: the repos it works on and the items of work in them, each moving
-// through a state machine (internal/workflow). State is an event log
-// (internal/domain, stored with github.com/rcy/evoke), never parsed out of
-// files. Every other command is a client of the service's API
-// (internal/api) and fails if the service isn't running.
+// all state and does the work. Repos are registered by remote; the service
+// clones them into its home and never touches a checkout on your disk.
+// Each item of work moves through a state machine (internal/workflow):
+// you write it, an agent plans it, you approve the plan, an agent codes it
+// in a worktree, orange runs the tests, commits and pushes the item's
+// branch, and you review and merge that on the forge; orange notices the
+// merge and the item is done. Everything that happens is an event in the
+// service's event log (internal/domain, stored with github.com/rcy/evoke),
+// agent transcripts included; nothing is parsed out of files. Every other
+// command is a client of the service's API (internal/api) and fails if the
+// service isn't running.
 //
-//	orange serve           run the service (Ctrl-C to stop)
+//	orange serve           run the service and its engine (Ctrl-C to stop)
 //	orange init <remote>   register a repo: owner/name on Tangled (rcy.sh/test),
-//	                       or any git URL
+//	                       or any git URL; the service clones it
 //	orange repos           list the registered repos
+//	orange set [N] k v     set an item's or the repo's fields (test, base, title)
+//	orange prompt <stage>  edit the repo's plan or implement prompt
 //	orange new             write a new item (a draft) in $EDITOR
 //	orange status          items by repo and state, and what's waiting for
 //	                       you (the default command)
@@ -22,26 +30,26 @@
 //	orange run <id>        an agent run's transcript (-f follows a live one)
 //	orange events [-f]     print (and follow) the event log
 //	orange sql [query]     sqlite3, read-only, on the event store
-//	orange legacy <cmd>    the old file-based .orange/ queue (init, new,
-//	                       status, run), until the service runs agents
 //	orange version         print the build's version and commit
 //
 // The service keeps everything in its home, $ORANGE_HOME (default
-// ~/.local/state/orange): the event store, the API socket, and its clones of
-// the registered repos. Repos are registered by remote, not by a checkout on
-// your disk. Items are rendered as markdown when shown, not kept as files.
+// ~/.local/state/orange): the event store, the API socket, its clones of
+// the registered repos (repos/) and a worktree per item in progress
+// (worktrees/). Items are rendered as markdown when shown, not kept as
+// files.
 //
 // The packages:
 //
-//	internal/remote    parsing owner/name and git URLs into remotes
-//	internal/domain    events, commands, and the Repo and Item aggregates
-//	internal/service   the store, the serialized dispatcher, and the views
-//	internal/api       the HTTP API on the service's unix socket
-//	internal/client    the API client the CLI uses
-//	internal/workflow  the state machine
-//
-// The legacy queue's packages (internal/queue, internal/item,
-// internal/agent, internal/gitutil) are described in legacy.go.
+//	internal/remote      parsing owner/name and git URLs into remotes
+//	internal/domain      events, commands, and the Repo, Item and Run aggregates
+//	internal/workflow    the state machine
+//	internal/service     the store, the serialized dispatcher, and the views
+//	internal/engine      the work: planning, coding, pushing, noticing merges
+//	internal/agent       sandboxed claude -p runs (agenttest: a fake for tests)
+//	internal/gitutil     git: clones, worktrees, sync, push, merge detection
+//	internal/transcript  agent messages as readable lines
+//	internal/api         the HTTP API on the service's unix socket
+//	internal/client      the API client the CLI uses
 package main
 
 import (
@@ -74,7 +82,6 @@ const usage = `usage: orange <command> [flags]
   events             print the event log (-since N; -f to keep following it;
                      -output to include agents' messages)
   sql [query]        run sqlite3 (read-only) on the service's event store
-  legacy <command>   the old .orange/ queue: init, new, status, run
   version            print the build's version and commit
 
 N is an item number in the repo given by -repo, else the repo whose remote is
@@ -124,8 +131,6 @@ func main() {
 		runRun(args)
 	case "sql":
 		runSQL(args)
-	case "legacy":
-		runLegacy(args)
 	case "version", "-version", "--version":
 		runVersion(args)
 	case "-h", "-help", "--help", "help":

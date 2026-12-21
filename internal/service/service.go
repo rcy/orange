@@ -31,7 +31,6 @@ import (
 
 	"orange/internal/domain"
 	"orange/internal/gitutil"
-	"orange/internal/item"
 	"orange/internal/remote"
 	"orange/internal/workflow"
 )
@@ -259,7 +258,7 @@ func (s *Service) CreateItem(repo, title, body string, by domain.Actor) (Item, e
 	}
 	title = strings.TrimSpace(title)
 	n := s.idx.nextNumber(r.ID)
-	cmd := domain.CreateItem{ID: uuid.New(), RepoID: r.ID, Number: n, Slug: item.FallbackSlug(title),
+	cmd := domain.CreateItem{ID: uuid.New(), RepoID: r.ID, Number: n, Slug: slugFor(title),
 		Title: title, Body: strings.TrimSpace(body), Actor: by}
 	if err := s.items.Handle(cmd); err != nil {
 		return Item{}, clean(err)

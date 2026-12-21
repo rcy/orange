@@ -3,10 +3,8 @@ package workflow
 import "testing"
 
 func TestWorkflowsValid(t *testing.T) {
-	for name, w := range map[string]Workflow{"Default": Default, "Legacy": Legacy} {
-		if err := w.Validate(); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
+	if err := Default.Validate(); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -36,9 +34,6 @@ func TestWorkflowNext(t *testing.T) {
 	if _, ok := w.Next("draft", "approve"); ok {
 		t.Error("approve from draft: want not ok")
 	}
-	if got := w.Hint("plan-review"); got != "/approve or /revise" {
-		t.Errorf("Hint = %q", got)
-	}
 }
 
 func TestAllowed(t *testing.T) {
@@ -67,10 +62,6 @@ func TestAllowed(t *testing.T) {
 	}
 	if got := w.Who("plan", "start"); len(got) != 1 || got[0] != Engine {
 		t.Errorf("Who(plan, start) = %v", got)
-	}
-	// Legacy's "tick" owner counts as the engine.
-	if !Legacy.Allowed("plan", "start", Engine) {
-		t.Error("Legacy: the engine can't claim a plan")
 	}
 }
 
