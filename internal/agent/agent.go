@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -31,19 +32,23 @@ type Event struct {
 
 // Run describes one `claude -p` invocation.
 type Run struct {
-	Dir       string   // working directory
-	Stdin     string   // file piped on stdin (the item)
-	Prompt    string   // passed as the -p argument
-	LogPath   string   // stream-json output is copied here
-	Tools     []string // built-in tools that may exist (--tools)
-	InitExtra []string // tools other flags add (e.g. StructuredOutput)
-	Allowed   []string // --allowedTools permission rules, one per entry
-	Extra     []string // more flags
+	Bin       string                // the claude binary (default "claude"; tests use a fake)
+	Dir       string                // working directory
+	Input     string                // text piped on stdin (the item), if Stdin isn't set
+	Stdin     string                // a file piped on stdin instead (the legacy queue)
+	Prompt    string                // passed as the -p argument
+	LogPath   string                // if set, stream-json output is copied here (the legacy queue)
+	OnMessage func(json.RawMessage) // if set, called with each stream-json message as it arrives
+	Tools     []string              // built-in tools that may exist (--tools)
+	InitExtra []string              // tools other flags add (e.g. StructuredOutput)
+	Allowed   []string              // --allowedTools permission rules, one per entry
+	Extra     []string              // more flags
 	MaxTurns  string
 }
 
-// Start runs claude in an explicitly minimal environment, tees its
-// stream-json output to the log, and returns the final result event.
+// Start runs claude in an explicitly minimal environment, hands each
+// stream-json message to OnMessage (and the log, if any), and returns the
+// final result event.
 //
 //	--restricted          ignore user/project/local settings (inherited allow
 //	                      rules); confine file tools to the working directory
@@ -67,25 +72,37 @@ func (r Run) Start() (*Event, error) {
 	// Last, since the flag takes a variable number of values. Separate
 	// values, so a rule like Bash(cmd a,b:*) survives intact.
 	args = append(append(args, "--allowedTools"), r.Allowed...)
-	cmd := exec.Command("claude", args...)
+	bin := r.Bin
+	if bin == "" {
+		bin = "claude"
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = r.Dir
 	cmd.Stderr = os.Stderr
 	// Own process group, so an abort also kills anything claude spawned.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 5 * time.Second
 
-	in, err := os.Open(r.Stdin)
-	if err != nil {
-		return nil, err
+	if r.Stdin != "" {
+		in, err := os.Open(r.Stdin)
+		if err != nil {
+			return nil, err
+		}
+		defer in.Close()
+		cmd.Stdin = in
+	} else {
+		cmd.Stdin = strings.NewReader(r.Input)
 	}
-	defer in.Close()
-	cmd.Stdin = in
 
-	logFile, err := os.Create(r.LogPath)
-	if err != nil {
-		return nil, err
+	var logFile io.Writer = io.Discard
+	if r.LogPath != "" {
+		f, err := os.Create(r.LogPath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		logFile = f
 	}
-	defer logFile.Close()
 
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -105,8 +122,12 @@ func (r Run) Start() (*Event, error) {
 		line, readErr := br.ReadBytes('\n')
 		if len(line) > 0 {
 			logFile.Write(line)
+			msg := bytes.TrimSpace(line)
+			if r.OnMessage != nil && json.Valid(msg) {
+				r.OnMessage(json.RawMessage(append([]byte{}, msg...)))
+			}
 			var ev Event
-			if json.Unmarshal(bytes.TrimSpace(line), &ev) == nil {
+			if json.Unmarshal(msg, &ev) == nil {
 				switch {
 				case ev.Type == "system" && ev.Subtype == "init" && !sawInit:
 					sawInit = true
