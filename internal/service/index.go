@@ -25,9 +25,6 @@ type Repo struct {
 	Base  string    `json:"base"`
 	Test  string    `json:"test"`
 	Dir   string    `json:"dir"` // the service's clone
-	// Account is the handle of the account orange acts as on the repo's
-	// remote ("" for none: git's own credentials).
-	Account string `json:"account,omitempty"`
 	// Prompts are the repo's own prompts by stage; a stage not here uses
 	// the default.
 	Prompts map[string]string `json:"prompts,omitempty"`
@@ -118,15 +115,14 @@ type index struct {
 	wf      workflow.Workflow
 	repoDir string // where repos are cloned
 
-	repos    map[uuid.UUID]*Repo
-	byName   map[string]uuid.UUID
-	items    map[uuid.UUID]*Item
-	runs     map[uuid.UUID]*RunInfo
-	accts    map[uuid.UUID]*Account
-	byHandle map[string]uuid.UUID
-	byRef    map[itemKey]uuid.UUID
-	lastNum  map[uuid.UUID]int // by repo ID
-	seq      int64             // the last event applied
+	repos   map[uuid.UUID]*Repo
+	byName  map[string]uuid.UUID
+	items   map[uuid.UUID]*Item
+	runs    map[uuid.UUID]*RunInfo
+	accts   map[uuid.UUID]*Account // at most one
+	byRef   map[itemKey]uuid.UUID
+	lastNum map[uuid.UUID]int // by repo ID
+	seq     int64             // the last event applied
 }
 
 func newIndex(wf workflow.Workflow, repoDir string) *index {
@@ -134,7 +130,7 @@ func newIndex(wf workflow.Workflow, repoDir string) *index {
 		wf: wf, repoDir: repoDir,
 		repos: map[uuid.UUID]*Repo{}, byName: map[string]uuid.UUID{},
 		items: map[uuid.UUID]*Item{}, byRef: map[itemKey]uuid.UUID{}, runs: map[uuid.UUID]*RunInfo{},
-		accts: map[uuid.UUID]*Account{}, byHandle: map[string]uuid.UUID{},
+		accts:   map[uuid.UUID]*Account{},
 		lastNum: map[uuid.UUID]int{},
 	}
 }
@@ -166,7 +162,7 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 	at := time.Unix(rec.RecordedAt, 0)
 	switch e := rec.Event.(type) {
 	case domain.RepoRegistered:
-		x.repos[rec.AggregateID] = &Repo{ID: rec.AggregateID, Name: e.Name, Forge: e.Forge, URL: e.URL, Base: e.Base, Test: e.Test, Account: e.Account,
+		x.repos[rec.AggregateID] = &Repo{ID: rec.AggregateID, Name: e.Name, Forge: e.Forge, URL: e.URL, Base: e.Base, Test: e.Test,
 			Dir: filepath.Join(x.repoDir, filepath.FromSlash(e.Name))}
 		x.byName[e.Name] = rec.AggregateID
 		return nil
@@ -180,14 +176,11 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 			r.Base = e.Value
 		case "test":
 			r.Test = e.Value
-		case "account":
-			r.Account = e.Value
 		}
 		return nil
 	case domain.AccountAdded:
 		x.accts[rec.AggregateID] = &Account{ID: rec.AggregateID, Handle: e.Handle, Forge: e.Forge, PublicKey: e.PublicKey,
 			Fingerprint: e.Fingerprint, KeyFile: e.KeyFile, Name: e.Name, Email: e.Email}
-		x.byHandle[e.Handle] = rec.AggregateID
 		return nil
 	case domain.AccountFieldSet:
 		a, ok := x.accts[rec.AggregateID]
@@ -431,7 +424,7 @@ func (x *index) findRun(ref string) (RunInfo, error) {
 	return *found, nil
 }
 
-// Account is an identity orange acts as on a forge, as the API shows it.
+// Account is the identity orange acts as, as the API shows it.
 type Account struct {
 	ID          uuid.UUID `json:"id"`
 	Handle      string    `json:"handle"`
@@ -441,51 +434,14 @@ type Account struct {
 	KeyFile     string    `json:"key_file"`
 	Name        string    `json:"name"` // commits are authored as Name <Email>
 	Email       string    `json:"email"`
-	Repos       []string  `json:"repos"` // the repos that use it
 }
 
-func (x *index) accountView(a *Account) Account {
-	v := *a
-	v.Repos = []string{}
-	for _, r := range x.repos {
-		if r.Account == a.Handle {
-			v.Repos = append(v.Repos, r.Name)
-		}
-	}
-	sort.Strings(v.Repos)
-	return v
-}
-
-func (x *index) account(handle string) (Account, error) {
-	x.mu.RLock()
-	defer x.mu.RUnlock()
-	id, ok := x.byHandle[handle]
-	if !ok {
-		return Account{}, fmt.Errorf("account %s: %w", handle, domain.ErrNotFound)
-	}
-	return x.accountView(x.accts[id]), nil
-}
-
-// accountForForge returns the account orange acts as on forge, if it has
-// one (one per forge for now).
-func (x *index) accountForForge(forge string) (Account, bool) {
+// account returns the instance's account, if it has one.
+func (x *index) account() (Account, bool) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	for _, a := range x.accts {
-		if a.Forge == forge {
-			return x.accountView(a), true
-		}
+		return *a, true
 	}
 	return Account{}, false
-}
-
-func (x *index) accountList() []Account {
-	x.mu.RLock()
-	defer x.mu.RUnlock()
-	out := make([]Account, 0, len(x.accts))
-	for _, a := range x.accts {
-		out = append(out, x.accountView(a))
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Handle < out[j].Handle })
-	return out
 }

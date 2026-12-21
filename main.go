@@ -17,10 +17,10 @@
 //	orange init <remote>   register a repo: owner/name on Tangled (rcy.sh/test),
 //	                       or any git URL; the service clones it
 //	orange repos           list the registered repos
-//	orange set [N] k v     set an item's or the repo's fields (test, base, title,
-//	                       account)
-//	orange account add <h> give orange its own forge account (an SSH key you
-//	                       publish on it); account check <h> tests a push
+//	orange set [N] k v     set an item's or the repo's fields (test, base, title)
+//	orange account         the account orange acts as, for every repo; account
+//	                       add <handle> gives it one (an SSH key you publish
+//	                       on it), account check tests a push
 //	orange prompt <stage>  edit the repo's plan or implement prompt
 //	orange new             write a new item (a draft) in $EDITOR
 //	orange status          items by repo and state, and what's waiting for
@@ -78,11 +78,10 @@ const usage = `usage: orange <command> [flags]
   revise N           fire revise, with feedback from -m or $EDITOR
   retry N            fire retry, with answers from -m or $EDITOR
   set [N] key value  set an item's field (title, test, base), or the repo's
-                     (base, test, account)
-  account add <handle>
-                     give orange its own account on a forge (a new SSH key to
-                     publish on it); also: account check <handle>, account set
-  accounts           list the accounts orange acts as
+                     (base, test)
+  account            the account orange acts as on the forge, for every repo;
+                     account add <handle> gives it one (a new SSH key to
+                     publish on it); account check tests a push; account set
   prompt plan|implement
                      edit the repo's prompt for a stage in $EDITOR (-show, -default)
   runs N             list item N's agent runs
@@ -133,8 +132,6 @@ func main() {
 		runSet(args)
 	case "account":
 		runAccount(args)
-	case "accounts":
-		runAccounts(args)
 	case "prompt":
 		runPrompt(args)
 	case "runs":

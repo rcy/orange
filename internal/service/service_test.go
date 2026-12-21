@@ -90,7 +90,7 @@ func TestRepos(t *testing.T) {
 	}
 	// The name check AddRepo makes before cloning is repeated under the
 	// lock when recording, where a fresh ID wouldn't stop a duplicate.
-	if _, err := s.registerRepo(uuid.New(), tr, "main", "", ""); !errors.Is(err, domain.ErrExists) {
+	if _, err := s.registerRepo(uuid.New(), tr, "main", ""); !errors.Is(err, domain.ErrExists) {
 		t.Errorf("register a taken name with a new ID: %v, want ErrExists", err)
 	}
 
@@ -358,9 +358,19 @@ func gitConfig(t *testing.T, dir, key string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func TestAccounts(t *testing.T) {
+func TestAccount(t *testing.T) {
 	home := t.TempDir()
 	s := open(t, home)
+	if _, ok := s.Account(); ok {
+		t.Fatal("a new instance has an account")
+	}
+	// A repo registered before the account uses git's defaults…
+	app := remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "main")}
+	before, clone, err := s.AddRepo(app, "", "")
+	if err != nil || clone.Account != "" || gitConfig(t, before.Dir, "core.sshCommand") != "" {
+		t.Fatalf("before the account: %+v, %v", clone, err)
+	}
+
 	a, err := s.AddAccount("@orange.rcy.sh", "", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -375,11 +385,8 @@ func TestAccounts(t *testing.T) {
 	if fi, _ := os.Stat(filepath.Dir(a.KeyFile)); fi.Mode().Perm() != 0o700 {
 		t.Errorf("key dir mode %v", fi.Mode().Perm())
 	}
-	if _, err := s.AddAccount("orange.rcy.sh", "", "", ""); !errors.Is(err, domain.ErrExists) {
-		t.Errorf("same handle twice: %v, want ErrExists", err)
-	}
-	if _, err := s.AddAccount("other.rcy.sh", remote.Tangled, "", ""); !errors.Is(err, domain.ErrExists) {
-		t.Errorf("a second Tangled account: %v, want ErrExists", err)
+	if _, err := s.AddAccount("other.rcy.sh", "", "", ""); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("a second account: %v, want ErrExists", err)
 	}
 	// The private key is never in the log.
 	priv, _ := os.ReadFile(a.KeyFile)
@@ -390,49 +397,37 @@ func TestAccounts(t *testing.T) {
 		t.Error("the private key is in the store")
 	}
 
-	// A Tangled repo added now acts as the account: its clone's config
-	// offers only the key, and commits are by the account.
+	// …and acts as the account as soon as there is one, as does a repo
+	// added after: only its key is offered, and commits are by it.
 	r, clone, err := s.AddRepo(tangled(t), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Account != "orange.rcy.sh" || clone.Account != "orange.rcy.sh" || clone.PushError != "" {
-		t.Errorf("repo account %q, clone %+v", r.Account, clone)
+	if clone.Account != "orange.rcy.sh" || clone.PushError != "" {
+		t.Errorf("clone = %+v", clone)
 	}
-	ssh := gitConfig(t, r.Dir, "core.sshCommand")
-	if !strings.Contains(ssh, a.KeyFile) || !strings.Contains(ssh, "IdentitiesOnly=yes") || !strings.Contains(ssh, "IdentityAgent=none") {
-		t.Errorf("core.sshCommand = %q", ssh)
+	for _, dir := range []string{before.Dir, r.Dir} {
+		ssh := gitConfig(t, dir, "core.sshCommand")
+		if !strings.Contains(ssh, a.KeyFile) || !strings.Contains(ssh, "IdentitiesOnly=yes") || !strings.Contains(ssh, "IdentityAgent=none") {
+			t.Errorf("%s: core.sshCommand = %q", dir, ssh)
+		}
+		if gitConfig(t, dir, "user.name") != "orange" || gitConfig(t, dir, "user.email") != "orange@orange.rcy.sh" {
+			t.Errorf("%s: commit identity not set", dir)
+		}
 	}
-	if gitConfig(t, r.Dir, "user.name") != "orange" || gitConfig(t, r.Dir, "user.email") != "orange@orange.rcy.sh" {
-		t.Error("commit identity not set")
+	if checks, err := s.CheckPush(""); err != nil || len(checks) != 2 || !checks[0].OK || !checks[1].OK {
+		t.Errorf("push checks = %+v, %v", checks, err)
 	}
-	if got := s.Accounts(); len(got) != 1 || len(got[0].Repos) != 1 {
-		t.Errorf("accounts = %+v", got)
-	}
-	if checks, err := s.CheckPush("orange.rcy.sh", ""); err != nil || len(checks) != 1 || !checks[0].OK {
-		t.Errorf("push check = %+v, %v", checks, err)
+	if checks, err := s.CheckPush("app"); err != nil || len(checks) != 1 {
+		t.Errorf("push check for app = %+v, %v", checks, err)
 	}
 
-	// A plain git repo has no account; giving it one applies it, and the
-	// identity follows the account's fields.
-	app := remote.Remote{Name: "app", Forge: remote.Git, URL: bareRemote(t, "main")}
-	if r, _, _ = s.AddRepo(app, "", ""); r.Account != "" || gitConfig(t, r.Dir, "core.sshCommand") != "" {
-		t.Errorf("git repo got an account: %q", r.Account)
-	}
-	if _, err := s.SetRepoField("app", "account", "nobody"); !errors.Is(err, domain.ErrNotFound) {
-		t.Errorf("unknown account: %v, want ErrNotFound", err)
-	}
-	if _, err := s.SetRepoField("app", "account", "orange.rcy.sh"); err != nil {
+	// The identity follows the account's fields, everywhere.
+	if _, err := s.SetAccountField("email", "bot@rcy.sh"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(gitConfig(t, r.Dir, "core.sshCommand"), a.KeyFile) {
-		t.Error("account not applied to the clone")
-	}
-	if _, err := s.SetAccountField("orange.rcy.sh", "email", "bot@rcy.sh"); err != nil {
-		t.Fatal(err)
-	}
-	if gitConfig(t, r.Dir, "user.email") != "bot@rcy.sh" {
-		t.Error("new email not applied")
+	if gitConfig(t, before.Dir, "user.email") != "bot@rcy.sh" || gitConfig(t, r.Dir, "user.email") != "bot@rcy.sh" {
+		t.Error("new email not applied to every clone")
 	}
 
 	// Reopening re-applies config edited by hand.
@@ -443,10 +438,7 @@ func TestAccounts(t *testing.T) {
 	if gitConfig(t, r.Dir, "core.sshCommand") == "" {
 		t.Error("config not re-applied on Open")
 	}
-	if _, err := s.SetRepoField("app", "account", ""); err != nil {
-		t.Fatal(err)
-	}
-	if gitConfig(t, r.Dir, "core.sshCommand") != "" || gitConfig(t, r.Dir, "user.name") != "" {
-		t.Error("account removed, config kept")
+	if got, ok := s.Account(); !ok || got.Email != "bot@rcy.sh" {
+		t.Errorf("account after replay = %+v, %v", got, ok)
 	}
 }

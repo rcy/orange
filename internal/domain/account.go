@@ -8,12 +8,12 @@ import (
 	"github.com/rcy/evoke"
 )
 
-// An Account is an identity orange acts as on a forge: the bot account it
-// pushes as (orange.rcy.sh on Tangled). Over SSH the key is what says who
-// pushes, so an account is a handle and the key published on it; orange
-// keeps the private key in its home, and only the public key and the
-// key's path go in the log. Name and Email are what its commits are
-// authored as.
+// An Account is the identity an orange instance acts as: the bot account
+// it pushes as (orange.rcy.sh on Tangled), for every repo. Over SSH the key
+// is what says who pushes, so an account is a handle and the key published
+// on it; orange keeps the private key in its home, and only the public key
+// and the key's path go in the log. Name and Email are what its commits
+// are authored as. An instance has at most one (the service enforces it).
 
 // AccountAdded: orange can act as Handle on Forge, with the SSH key at
 // KeyFile (whose public half is PublicKey, published on the account).

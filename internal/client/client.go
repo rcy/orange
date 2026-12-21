@@ -141,32 +141,32 @@ func (c *Client) CreateItem(repo, title, body string, by domain.Actor) (service.
 	return out, c.do("POST", "/items", api.CreateItemRequest{Repo: repo, Title: title, Body: body, Actor: &by}, &out)
 }
 
-// Accounts returns the accounts orange acts as.
-func (c *Client) Accounts() ([]service.Account, error) {
-	var out []service.Account
-	return out, c.do("GET", "/accounts", nil, &out)
+// Account returns the account orange acts as; a 404 Error if it has none.
+func (c *Client) Account() (service.Account, error) {
+	var out service.Account
+	return out, c.do("GET", "/account", nil, &out)
 }
 
-// AddAccount has the service make a key and record an account.
+// AddAccount has the service make a key and take on the account.
 func (c *Client) AddAccount(req api.AccountRequest) (service.Account, error) {
 	var out service.Account
-	return out, c.do("POST", "/accounts", req, &out)
+	return out, c.do("POST", "/account", req, &out)
 }
 
-// SetAccountField sets an account's commit name or email.
-func (c *Client) SetAccountField(handle, key, value string) (service.Account, error) {
+// SetAccountField sets the account's commit name or email.
+func (c *Client) SetAccountField(key, value string) (service.Account, error) {
 	var out service.Account
-	return out, c.do("POST", "/accounts/set", api.AccountSetRequest{Handle: handle, Key: key, Value: value}, &out)
+	return out, c.do("POST", "/account/set", api.AccountSetRequest{Key: key, Value: value}, &out)
 }
 
-// CheckPush has the service check whether it may push, as handle (or for
-// repo).
-func (c *Client) CheckPush(handle, repo string) ([]service.PushCheck, error) {
+// CheckPush has the service check whether it may push to repo's remote,
+// or every repo's if repo is "".
+func (c *Client) CheckPush(repo string) ([]service.PushCheck, error) {
 	var out []service.PushCheck
-	return out, c.do("POST", "/accounts/check", api.AccountCheckRequest{Handle: handle, Repo: repo}, &out)
+	return out, c.do("POST", "/account/check", api.AccountCheckRequest{Repo: repo}, &out)
 }
 
-// SetRepoField sets a repo's field (base, test, account).
+// SetRepoField sets a repo's field (base, test).
 func (c *Client) SetRepoField(repo, key, value string) (service.Repo, error) {
 	var out service.Repo
 	return out, c.do("POST", "/set", api.SetRequest{Repo: repo, Key: key, Value: value}, &out)

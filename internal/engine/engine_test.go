@@ -340,14 +340,11 @@ func TestStopMidRun(t *testing.T) {
 	}
 }
 
-// TestCommitIdentity: with an account on the repo, the work is committed
+// TestCommitIdentity: once orange has an account, the work is committed
 // as the account, with trailers naming the item, the run and who asked.
 func TestCommitIdentity(t *testing.T) {
 	w := newWorld(t)
 	if _, err := w.svc.AddAccount("orange.example", "git", "orange", "bot@example.org"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.svc.SetRepoField("app", "account", "orange.example"); err != nil {
 		t.Fatal(err)
 	}
 	// The world sets GIT_AUTHOR_* for its own commits; they'd override the

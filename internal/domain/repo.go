@@ -15,9 +15,6 @@ type RepoRegistered struct {
 	URL   string `json:"url"`   // the git remote orange clones from and pushes to
 	Base  string `json:"base"`  // the branch work is based on and merged into
 	Test  string `json:"test"`  // the default test command for its items
-	// Account is the handle of the account orange acts as on the repo's
-	// forge (pushes with its key, commits as it); "" for git's defaults.
-	Account string `json:"account,omitempty"`
 }
 
 // RepoFieldSet: one of RepoFields changed.
@@ -37,14 +34,14 @@ type RepoPromptSet struct {
 var PromptStages = []string{"plan", "implement"}
 
 // RepoFields are the repo settings SetRepoField may change.
-var RepoFields = []string{"base", "test", "account"}
+var RepoFields = []string{"base", "test"}
 
 // RegisterRepo registers a remote as a new repo with ID (a new random ID).
 // Base is required: the service reads it from the remote's HEAD when it
 // isn't given.
 type RegisterRepo struct {
-	ID                                    uuid.UUID
-	Name, Forge, URL, Base, Test, Account string
+	ID                           uuid.UUID
+	Name, Forge, URL, Base, Test string
 }
 
 func (c RegisterRepo) AggregateID() uuid.UUID { return c.ID }
@@ -84,7 +81,7 @@ func (r *Repo) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 		if c.Name == "" || c.URL == "" || c.Forge == "" || c.Base == "" {
 			return nil, fmt.Errorf("repo needs a name, forge, URL and base: %w", ErrInvalid)
 		}
-		return []evoke.Event{RepoRegistered{Name: c.Name, Forge: c.Forge, URL: c.URL, Base: c.Base, Test: c.Test, Account: c.Account}}, nil
+		return []evoke.Event{RepoRegistered{Name: c.Name, Forge: c.Forge, URL: c.URL, Base: c.Base, Test: c.Test}}, nil
 	case SetRepoField:
 		if !r.Registered {
 			return nil, fmt.Errorf("repo %s: %w", c.ID, ErrNotFound)
@@ -120,8 +117,6 @@ func (r *Repo) Apply(e evoke.Event) error {
 			r.Base = e.Value
 		case "test":
 			r.Test = e.Value
-		case "account":
-			r.Account = e.Value
 		}
 	default:
 		return fmt.Errorf("repo: unknown event %T", e)

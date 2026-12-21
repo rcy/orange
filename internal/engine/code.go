@@ -71,7 +71,7 @@ func (e *Engine) code(it service.Item, repo service.Repo) {
 			body += fmt.Sprintf("\n\nThe work in progress was committed on the branch as `%s` (`wip: %s`).", sha, it.Slug)
 		}
 		if pushed, pushErr := e.push(it, repo, wt, branch); pushErr != nil {
-			body += fmt.Sprintf("\n\nCould not push the branch: %v\n\n%s", pushErr, pushHint(repo))
+			body += fmt.Sprintf("\n\nCould not push the branch: %v\n\n%s", pushErr, e.pushHint())
 		} else {
 			body += fmt.Sprintf("\n\nBranch `%s` is pushed (at `%s`) for you to look at.", branch, shortSHA(pushed))
 		}
@@ -197,7 +197,7 @@ func (e *Engine) runImplementer(it service.Item, repo service.Repo, wt, branch, 
 	}
 	head, err := e.push(it, repo, wt, branch)
 	if err != nil {
-		return fail("failed", &blocked{"Push refused", fmt.Sprintf("The work is done and committed, but pushing `%s` failed:\n\n```text\n%v\n```\n\n%s", branch, err, pushHint(repo))})
+		return fail("failed", &blocked{"Push refused", fmt.Sprintf("The work is done and committed, but pushing `%s` failed:\n\n```text\n%v\n```\n\n%s", branch, err, e.pushHint())})
 	}
 	rn.finish("done", msg, ev, nil)
 
@@ -259,9 +259,10 @@ func requestedBy(it service.Item) string {
 }
 
 // pushHint says who orange pushed as, and how to fix a refused push.
-func pushHint(repo service.Repo) string {
-	if repo.Account == "" {
-		return fmt.Sprintf("orange has no account for %s, so git pushed with whatever your SSH agent offered. Add one (`orange account add <handle>`), publish its key on the forge, then `orange set -repo %s account <handle>` and `orange account check <handle>`.", repo.Name, repo.Name)
+func (e *Engine) pushHint() string {
+	a, ok := e.svc.Account()
+	if !ok {
+		return "orange has no account of its own, so git pushed with whatever your SSH agent offered. Give it one (`orange account add <handle>`), publish its key on the forge, then `orange account check`."
 	}
-	return fmt.Sprintf("orange pushed as %s, offering only that account's key. Check that its public key is published on the account (`orange accounts` shows it), then `orange account check %s`.", repo.Account, repo.Account)
+	return fmt.Sprintf("orange pushed as %s, offering only that account's key (%s). Check that the key is published on the account (`orange account` shows it), then `orange account check`.", a.Handle, a.Fingerprint)
 }
