@@ -91,7 +91,7 @@ func TestCreateItem(t *testing.T) {
 	if _, err := do(t, blank, CreateItem{ID: blank.ID, Number: 1, Slug: "x", Title: "X", Actor: me}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("no repo: %v, want ErrInvalid", err)
 	}
-	if _, err := do(t, blank, Fire{ID: blank.ID, Event: "start", Actor: me}); !errors.Is(err, ErrNotFound) {
+	if _, err := do(t, blank, Fire{ID: blank.ID, Signal: "start", Actor: me}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("fire on missing item: %v, want ErrNotFound", err)
 	}
 }
@@ -101,9 +101,9 @@ func TestCreateItem(t *testing.T) {
 func TestWalk(t *testing.T) {
 	it := newItem(t)
 	for _, step := range []struct {
-		event string
-		actor Actor
-		to    string
+		signal string
+		actor  Actor
+		to     string
 	}{
 		{"start", me, "plan"},
 		{"start", engine, "planning"},
@@ -123,17 +123,17 @@ func TestWalk(t *testing.T) {
 		{"merged", engine, "done"},
 	} {
 		from := it.State
-		evs := must(t, it, Fire{ID: it.ID, Event: step.event, Actor: step.actor, ExpectState: from})
+		evs := must(t, it, Fire{ID: it.ID, Signal: step.signal, Actor: step.actor, ExpectState: from})
 		tr, ok := evs[len(evs)-1].(Transitioned)
 		if !ok || tr.From != from || tr.To != step.to || tr.Actor != step.actor {
-			t.Fatalf("%s --%s--> got %+v, want to %s", from, step.event, evs[len(evs)-1], step.to)
+			t.Fatalf("%s --%s--> got %+v, want to %s", from, step.signal, evs[len(evs)-1], step.to)
 		}
 		if it.State != step.to {
-			t.Fatalf("after %s: state %s, want %s", step.event, it.State, step.to)
+			t.Fatalf("after %s: state %s, want %s", step.signal, it.State, step.to)
 		}
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine}); !errors.Is(err, ErrBadEvent) {
-		t.Errorf("event out of done: %v, want ErrBadEvent", err)
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: engine}); !errors.Is(err, ErrBadSignal) {
+		t.Errorf("signal out of done: %v, want ErrBadSignal", err)
 	}
 }
 
@@ -142,19 +142,19 @@ func TestWalk(t *testing.T) {
 func TestPlanBlocked(t *testing.T) {
 	it := newItem(t)
 	for _, f := range []Fire{
-		{ID: it.ID, Event: "start", Actor: me},
-		{ID: it.ID, Event: "start", Actor: engine},
-		{ID: it.ID, Event: "fail", Actor: engine, Note: &Section{Kind: "blocked", Body: "the agent failed"}},
+		{ID: it.ID, Signal: "start", Actor: me},
+		{ID: it.ID, Signal: "start", Actor: engine},
+		{ID: it.ID, Signal: "fail", Actor: engine, Note: &Section{Kind: "blocked", Body: "the agent failed"}},
 	} {
 		must(t, it, f)
 	}
 	if it.State != "plan-blocked" {
 		t.Fatalf("after a failed plan: %s, want plan-blocked", it.State)
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "retry", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "retry", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("engine retries: %v, want ErrNotAllowed", err)
 	}
-	must(t, it, Fire{ID: it.ID, Event: "retry", Actor: me})
+	must(t, it, Fire{ID: it.ID, Signal: "retry", Actor: me})
 	if it.State != "plan" {
 		t.Errorf("after retry: %s, want plan", it.State)
 	}
@@ -164,19 +164,19 @@ func TestPlanBlocked(t *testing.T) {
 func TestMergedByEither(t *testing.T) {
 	it := newItem(t)
 	for _, f := range []Fire{
-		{ID: it.ID, Event: "start", Actor: me},
-		{ID: it.ID, Event: "start", Actor: engine},
-		{ID: it.ID, Event: "done", Actor: engine},
-		{ID: it.ID, Event: "approve", Actor: me},
-		{ID: it.ID, Event: "start", Actor: engine},
-		{ID: it.ID, Event: "done", Actor: engine},
+		{ID: it.ID, Signal: "start", Actor: me},
+		{ID: it.ID, Signal: "start", Actor: engine},
+		{ID: it.ID, Signal: "done", Actor: engine},
+		{ID: it.ID, Signal: "approve", Actor: me},
+		{ID: it.ID, Signal: "start", Actor: engine},
+		{ID: it.ID, Signal: "done", Actor: engine},
 	} {
 		must(t, it, f)
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "revise", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "revise", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("engine revises: %v, want ErrNotAllowed", err)
 	}
-	must(t, it, Fire{ID: it.ID, Event: "merged", Actor: me, ExpectState: "code-review"})
+	must(t, it, Fire{ID: it.ID, Signal: "merged", Actor: me, ExpectState: "code-review"})
 	if it.State != "done" {
 		t.Errorf("after merged: %s", it.State)
 	}
@@ -184,20 +184,20 @@ func TestMergedByEither(t *testing.T) {
 
 func TestFireRules(t *testing.T) {
 	it := newItem(t)
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "approve", Actor: me}); !errors.Is(err, ErrBadEvent) {
-		t.Errorf("approve a draft: %v, want ErrBadEvent", err)
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "approve", Actor: me}); !errors.Is(err, ErrBadSignal) {
+		t.Errorf("approve a draft: %v, want ErrBadSignal", err)
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("engine starts a draft: %v, want ErrNotAllowed", err)
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: Actor{}}); !errors.Is(err, ErrNotAllowed) {
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: Actor{}}); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("no actor kind: %v, want ErrNotAllowed", err)
 	}
-	must(t, it, Fire{ID: it.ID, Event: "start", Actor: me})
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: me}); !errors.Is(err, ErrNotAllowed) {
+	must(t, it, Fire{ID: it.ID, Signal: "start", Actor: me})
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: me}); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("human claims a plan: %v, want ErrNotAllowed", err)
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine, ExpectState: "draft"}); !errors.Is(err, ErrConflict) {
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: engine, ExpectState: "draft"}); !errors.Is(err, ErrConflict) {
 		t.Errorf("stale ExpectState: %v, want ErrConflict", err)
 	}
 	if it.State != "plan" {
@@ -207,7 +207,7 @@ func TestFireRules(t *testing.T) {
 
 func TestFireWithNote(t *testing.T) {
 	it := newItem(t)
-	evs := must(t, it, Fire{ID: it.ID, Event: "start", Actor: me, Note: &Section{Kind: "feedback", Body: "  use css vars \n"}})
+	evs := must(t, it, Fire{ID: it.ID, Signal: "start", Actor: me, Note: &Section{Kind: "feedback", Body: "  use css vars \n"}})
 	if len(evs) != 2 {
 		t.Fatalf("got %d events, want section + transition", len(evs))
 	}
@@ -218,7 +218,7 @@ func TestFireWithNote(t *testing.T) {
 	if _, ok := evs[1].(Transitioned); !ok {
 		t.Errorf("second event = %T, want Transitioned", evs[1])
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Event: "start", Actor: engine, Note: &Section{Kind: "note"}}); !errors.Is(err, ErrInvalid) {
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: engine, Note: &Section{Kind: "note"}}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("empty note: %v, want ErrInvalid", err)
 	}
 	if it.State != "plan" {
@@ -265,14 +265,14 @@ func TestStoreRoundTrip(t *testing.T) {
 	id := uuid.New()
 	for _, cmd := range []evoke.Command{
 		CreateItem{ID: id, RepoID: rid, Number: 1, Slug: "s", Title: "T", Body: "b", Actor: me},
-		Fire{ID: id, Event: "start", Actor: me, Note: &Section{Kind: "note", Body: "go"}},
-		Fire{ID: id, Event: "start", Actor: engine, ExpectState: "plan"},
+		Fire{ID: id, Signal: "start", Actor: me, Note: &Section{Kind: "note", Body: "go"}},
+		Fire{ID: id, Signal: "start", Actor: engine, ExpectState: "plan"},
 	} {
 		if err := items.Handle(cmd); err != nil {
 			t.Fatalf("%T: %v", cmd, err)
 		}
 	}
-	if err := items.Handle(Fire{ID: id, Event: "start", Actor: engine, ExpectState: "plan"}); !errors.Is(err, ErrConflict) {
+	if err := items.Handle(Fire{ID: id, Signal: "start", Actor: engine, ExpectState: "plan"}); !errors.Is(err, ErrConflict) {
 		t.Errorf("replayed state is wrong: %v, want ErrConflict", err)
 	}
 

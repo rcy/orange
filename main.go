@@ -23,7 +23,7 @@
 //	orange status          items by repo and state, and what's waiting for
 //	                       you (the default command)
 //	orange show N          print item N
-//	orange fire N <ev>     move item N by firing event ev
+//	orange fire N <sig>    move item N by firing a signal (start, approve, ...)
 //	orange approve N       fire approve; revise N and retry N also take
 //	                       your feedback or answers, from -m or $EDITOR
 //	orange runs N          item N's agent runs
@@ -69,7 +69,8 @@ const usage = `usage: orange <command> [flags]
   new                write an item in $EDITOR (or -t title [-m body]); it starts as a draft
   status             items by repo and state, and what's waiting for you (default)
   show N             print item N
-  fire N <event>     move item N by an event (-m note, -expect state, -as engine)
+  fire N <signal>    move item N by firing a signal: start, approve, revise, ...
+                     (-m note, -expect state, -as engine)
   approve N          fire approve on item N
   revise N           fire revise, with feedback from -m or $EDITOR
   retry N            fire retry, with answers from -m or $EDITOR

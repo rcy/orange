@@ -125,7 +125,7 @@ func TestAPI(t *testing.T) {
 		t.Errorf("item in unknown repo: %v, want 404", err)
 	}
 
-	it, err = c.Fire(api.FireRequest{Repo: "remote", Number: 1, Event: "start", Actor: &me,
+	it, err = c.Fire(api.FireRequest{Repo: "remote", Number: 1, Signal: "start", Actor: &me,
 		Note: &domain.Section{Kind: "note", Body: "go"}})
 	if err != nil || it.State != "plan" || len(it.Sections) != 1 {
 		t.Fatalf("start: %+v, %v", it, err)
@@ -134,11 +134,11 @@ func TestAPI(t *testing.T) {
 		req  api.FireRequest
 		want int
 	}{
-		{api.FireRequest{Repo: "remote", Number: 1, Event: "approve", Actor: &me}, http.StatusUnprocessableEntity},
-		{api.FireRequest{Repo: "remote", Number: 1, Event: "start", Actor: &me}, http.StatusForbidden},
-		{api.FireRequest{Repo: "remote", Number: 1, Event: "start", ExpectState: "draft",
+		{api.FireRequest{Repo: "remote", Number: 1, Signal: "approve", Actor: &me}, http.StatusUnprocessableEntity},
+		{api.FireRequest{Repo: "remote", Number: 1, Signal: "start", Actor: &me}, http.StatusForbidden},
+		{api.FireRequest{Repo: "remote", Number: 1, Signal: "start", ExpectState: "draft",
 			Actor: &domain.Actor{Kind: domain.KindEngine}}, http.StatusConflict},
-		{api.FireRequest{Repo: "remote", Number: 7, Event: "start", Actor: &me}, http.StatusNotFound},
+		{api.FireRequest{Repo: "remote", Number: 7, Signal: "start", Actor: &me}, http.StatusNotFound},
 	} {
 		if _, err := c.Fire(tc.req); status(err) != tc.want {
 			t.Errorf("%+v: %v, want %d", tc.req, err, tc.want)
@@ -214,7 +214,7 @@ func TestEvents(t *testing.T) {
 	if r := <-got; r.Seq != 2 || r.Type != "ItemCreated" {
 		t.Errorf("first followed event = %d %s, want 2 ItemCreated", r.Seq, r.Type)
 	}
-	if _, err := c.Fire(api.FireRequest{Repo: "remote", Number: 1, Event: "start", Actor: &me}); err != nil {
+	if _, err := c.Fire(api.FireRequest{Repo: "remote", Number: 1, Signal: "start", Actor: &me}); err != nil {
 		t.Fatal(err)
 	}
 	select {

@@ -173,13 +173,13 @@ func (e *Engine) Recover() {
 				}
 			}
 		}
-		event := map[string]string{"planning": "fail", "coding": "blocked"}[it.State]
-		if event == "" {
+		signal := map[string]string{"planning": "fail", "coding": "blocked"}[it.State]
+		if signal == "" {
 			continue
 		}
 		note := &domain.Section{Kind: "blocked", Heading: "Interrupted", Body: fmt.Sprintf(
 			"orange stopped while %s this item, so the run didn't finish. Nothing is lost: any work is on the item's branch.\n\nRun `orange retry %d` to try again.", it.State, it.Number)}
-		if _, err := e.svc.Fire(it.Repo, it.Number, event, e.actor, it.State, note); err != nil {
+		if _, err := e.svc.Fire(it.Repo, it.Number, signal, e.actor, it.State, note); err != nil {
 			e.log.Printf("%s#%d: recovering from %s: %v", it.Repo, it.Number, it.State, err)
 			continue
 		}

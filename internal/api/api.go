@@ -9,7 +9,7 @@
 //	                             items, by repo and number
 //	GET  /items/{repo}/{n}       one item (repo may contain slashes)
 //	POST /items                  create a draft: {"repo", "title", "body"?, "actor"?}
-//	POST /fire                   move an item by firing an event: {"repo", "number", "event",
+//	POST /fire                   move an item by firing a signal: {"repo", "number", "signal",
 //	                             "expect_state"?, "note"?, "actor"?}
 //	POST /set                    set a field: {"repo", "number"?, "key", "value"}; an
 //	                             item's (title, test, base) with a number, else
@@ -29,7 +29,7 @@
 //
 // Errors are {"error": "..."} with a status from the domain error: 404 not
 // found, 409 already exists or not in the expected state, 400 invalid, 422
-// an event not valid in the item's state, 403 an actor firing an event
+// a signal not valid in the item's state, 403 an actor firing a signal
 // that isn't theirs.
 //
 // The socket is only reachable by the user running the service, and the
@@ -85,7 +85,7 @@ type CreateItemRequest struct {
 type FireRequest struct {
 	Repo        string          `json:"repo"`
 	Number      int             `json:"number"`
-	Event       string          `json:"event"`
+	Signal      string          `json:"signal"`
 	ExpectState string          `json:"expect_state,omitempty"`
 	Note        *domain.Section `json:"note,omitempty"`
 	Actor       *domain.Actor   `json:"actor,omitempty"`
@@ -221,7 +221,7 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 		if !decode(w, r, &req) {
 			return
 		}
-		it, err := svc.Fire(req.Repo, req.Number, req.Event, actor(req.Actor), req.ExpectState, req.Note)
+		it, err := svc.Fire(req.Repo, req.Number, req.Signal, actor(req.Actor), req.ExpectState, req.Note)
 		if err != nil {
 			fail(w, err)
 			return
@@ -285,7 +285,7 @@ func Status(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, domain.ErrInvalid):
 		return http.StatusBadRequest
-	case errors.Is(err, domain.ErrBadEvent):
+	case errors.Is(err, domain.ErrBadSignal):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, domain.ErrNotAllowed):
 		return http.StatusForbidden

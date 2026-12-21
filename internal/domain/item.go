@@ -30,12 +30,12 @@ type ItemFieldSet struct {
 	Actor Actor  `json:"actor"`
 }
 
-// Transitioned: Event moved the item from From to To.
+// Transitioned: Signal, fired by Actor, moved the item from From to To.
 type Transitioned struct {
-	Event string `json:"event"`
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Actor Actor  `json:"actor"`
+	Signal string `json:"signal"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Actor  Actor  `json:"actor"`
 }
 
 // BranchPushed: the item's branch was pushed to the repo's remote, at
@@ -90,13 +90,14 @@ type SetItemField struct {
 
 func (c SetItemField) AggregateID() uuid.UUID { return c.ID }
 
-// Fire moves the item by Event. If ExpectState is set, the item must be in
+// Fire moves the item by firing Signal: the workflow's transition for it
+// from the item's state, recorded as a Transitioned event. If ExpectState is set, the item must be in
 // it (so two clients can't both act on the same state). Note, if set, is
 // appended as a section in the same record as the move: feedback with a
 // revise, answers with a retry.
 type Fire struct {
 	ID          uuid.UUID
-	Event       string
+	Signal      string
 	Actor       Actor
 	ExpectState string
 	Note        *Section
@@ -191,17 +192,17 @@ func (it *Item) fire(c Fire) ([]evoke.Event, error) {
 	if c.ExpectState != "" && c.ExpectState != from {
 		return nil, fmt.Errorf("item #%d is in %s, not %s: %w", it.Number, from, c.ExpectState, ErrConflict)
 	}
-	to, ok := it.WF.Next(from, c.Event)
+	to, ok := it.WF.Next(from, c.Signal)
 	if !ok {
-		valid := "no events leave it"
-		if evs := it.WF.Events(from); len(evs) > 0 {
-			valid = "valid: " + strings.Join(evs, ", ")
+		valid := "no signals leave it"
+		if sigs := it.WF.Signals(from); len(sigs) > 0 {
+			valid = "valid signals: " + strings.Join(sigs, ", ")
 		}
-		return nil, fmt.Errorf("%q in %s (%s): %w", c.Event, from, valid, ErrBadEvent)
+		return nil, fmt.Errorf("%q in %s (%s): %w", c.Signal, from, valid, ErrBadSignal)
 	}
-	if !it.WF.Allowed(from, c.Event, c.Actor.Kind) {
+	if !it.WF.Allowed(from, c.Signal, c.Actor.Kind) {
 		return nil, fmt.Errorf("%s can't fire %q in %s; only %s can: %w",
-			kindOrNobody(c.Actor.Kind), c.Event, from, strings.Join(it.WF.Who(from, c.Event), " or "), ErrNotAllowed)
+			kindOrNobody(c.Actor.Kind), c.Signal, from, strings.Join(it.WF.Who(from, c.Signal), " or "), ErrNotAllowed)
 	}
 	var evs []evoke.Event
 	if c.Note != nil {
@@ -211,7 +212,7 @@ func (it *Item) fire(c Fire) ([]evoke.Event, error) {
 		}
 		evs = append(evs, SectionAppended{Section: sec, Actor: c.Actor})
 	}
-	return append(evs, Transitioned{Event: c.Event, From: from, To: to, Actor: c.Actor}), nil
+	return append(evs, Transitioned{Signal: c.Signal, From: from, To: to, Actor: c.Actor}), nil
 }
 
 func kindOrNobody(kind string) string {

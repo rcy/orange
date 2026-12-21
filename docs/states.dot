@@ -1,7 +1,8 @@
-// Orange's workflow: the states an item moves through, and the events that
-// move it. The table itself is workflow.Default in internal/workflow; the
-// service (orange serve) applies it, recording each move in its event log.
-// Fire an event with `orange fire N <event>` (or approve/revise/retry N).
+// Orange's workflow: the states an item moves through, and the signals
+// that move it. The table itself is workflow.Default in internal/workflow;
+// the service (orange serve) applies it, recording each move in its event
+// log as a Transitioned event.
+// Fire a signal with `orange fire N <signal>` (or approve/revise/retry N).
 // Review and merge happen on the forge: orange pushes the item's branch and
 // waits in code-review until the branch lands.
 // Render: dot -Tsvg states.dot -o states.svg
@@ -10,7 +11,7 @@
 //   red, bold        human: waiting for you ("waiting for you" in orange status)
 //   blue             engine's inbox: it picks work up from here
 //   gray, dashed     engine-owned, work in progress
-// Edge style  = who fires the event:
+// Edge label  = the signal; edge style = who fires it:
 //   solid black  the engine
 //   bold green   you (orange fire / approve / revise / retry)
 //   purple       either (merged: the engine sees the branch land, or you say so)
@@ -32,7 +33,7 @@ digraph orange {
   codeReview   [label="code-review\nbranch pushed;\nPR on the forge", fillcolor="#ffd6d6", penwidth=2];
   done         [label="done\nmerged on the forge",              fillcolor="#d4edda", style="rounded,filled,dashed"];
 
-  // my events
+  // my signals
   edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
   draft        -> plan        [label="start"];
   planBlocked  -> plan        [label="retry"];
@@ -41,7 +42,7 @@ digraph orange {
   codeBlocked  -> code        [label="retry\n(with answers /\nafter resolving a conflict)"];
   codeReview   -> code        [label="revise\n(with feedback)"];
 
-  // the engine's events
+  // the engine's signals
   edge [color="black", fontcolor="black", penwidth=1];
   plan         -> planning    [label="start\n(claim)"];
   planning     -> planReview  [label="done\n(plan)"];

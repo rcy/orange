@@ -272,10 +272,10 @@ func (s *Service) Items(f Filter) []Item { return s.idx.itemList(f) }
 // Item returns item n of repo.
 func (s *Service) Item(repo string, n int) (Item, error) { return s.idx.item(repo, n) }
 
-// Fire moves item n of repo by event; see domain.Fire.
-func (s *Service) Fire(repo string, n int, event string, by domain.Actor, expect string, note *domain.Section) (Item, error) {
+// Fire moves item n of repo by firing signal; see domain.Fire.
+func (s *Service) Fire(repo string, n int, signal string, by domain.Actor, expect string, note *domain.Section) (Item, error) {
 	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
-		return domain.Fire{ID: id, Event: event, Actor: by, ExpectState: expect, Note: note}
+		return domain.Fire{ID: id, Signal: signal, Actor: by, ExpectState: expect, Note: note}
 	})
 }
 

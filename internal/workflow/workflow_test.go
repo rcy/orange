@@ -10,7 +10,7 @@ func TestWorkflowsValid(t *testing.T) {
 
 func TestWorkflowNext(t *testing.T) {
 	w := Default
-	for _, c := range []struct{ from, event, to string }{
+	for _, c := range []struct{ from, signal, to string }{
 		{"draft", "start", "plan"},
 		{"plan", "start", "planning"},
 		{"planning", "done", "plan-review"},
@@ -22,8 +22,8 @@ func TestWorkflowNext(t *testing.T) {
 		{"code-review", "merged", "done"},
 		{"split", "done", "done"},
 	} {
-		if got, ok := w.Next(c.from, c.event); !ok || got != c.to {
-			t.Errorf("Next(%s, %s) = %q, %v; want %q", c.from, c.event, got, ok, c.to)
+		if got, ok := w.Next(c.from, c.signal); !ok || got != c.to {
+			t.Errorf("Next(%s, %s) = %q, %v; want %q", c.from, c.signal, got, ok, c.to)
 		}
 	}
 	for _, gone := range []string{"build", "building", "build-blocked", "review", "build-review", "merge", "merge-blocked"} {
@@ -39,8 +39,8 @@ func TestWorkflowNext(t *testing.T) {
 func TestAllowed(t *testing.T) {
 	w := Default
 	for _, c := range []struct {
-		from, event, kind string
-		want              bool
+		from, signal, kind string
+		want               bool
 	}{
 		{"draft", "start", Human, true},
 		{"draft", "start", Engine, false},
@@ -53,8 +53,8 @@ func TestAllowed(t *testing.T) {
 		{"code-review", "nonsense", Human, false},
 		{"done", "start", Human, false},
 	} {
-		if got := w.Allowed(c.from, c.event, c.kind); got != c.want {
-			t.Errorf("Allowed(%s, %s, %s) = %v, want %v", c.from, c.event, c.kind, got, c.want)
+		if got := w.Allowed(c.from, c.signal, c.kind); got != c.want {
+			t.Errorf("Allowed(%s, %s, %s) = %v, want %v", c.from, c.signal, c.kind, got, c.want)
 		}
 	}
 	if got := w.Who("code-review", "merged"); len(got) != 2 {
@@ -69,7 +69,7 @@ func TestValidateRejects(t *testing.T) {
 	states := []State{{Name: "a"}, {Name: "b"}}
 	dup := Workflow{States: states, Transitions: []Transition{edge("a", "go", "b"), edge("a", "go", "a")}}
 	if err := dup.Validate(); err == nil {
-		t.Error("duplicate (From, Event): want error")
+		t.Error("duplicate (From, Signal): want error")
 	}
 	unknown := Workflow{States: states, Transitions: []Transition{edge("a", "go", "c")}}
 	if err := unknown.Validate(); err == nil {

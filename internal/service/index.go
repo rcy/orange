@@ -43,7 +43,7 @@ type Item struct {
 	Owner    string    `json:"owner"`          // who acts next: human, engine, or "" when done
 	Waiting  bool      `json:"waiting"`        // a human acts next
 	Hint     string    `json:"hint,omitempty"` // when waiting: what to do
-	Events   []string  `json:"events"`         // the events valid in State
+	Signals  []string  `json:"signals"`        // the signals valid in State
 	Test     string    `json:"test,omitempty"`
 	Base     string    `json:"base,omitempty"`
 	Sections []Section `json:"sections"`
@@ -90,12 +90,12 @@ type Section struct {
 
 // Change is one transition in an item's history.
 type Change struct {
-	Seq   int64        `json:"seq"`
-	At    time.Time    `json:"at"`
-	Event string       `json:"event"`
-	From  string       `json:"from"`
-	To    string       `json:"to"`
-	Actor domain.Actor `json:"actor"`
+	Seq    int64        `json:"seq"`
+	At     time.Time    `json:"at"`
+	Signal string       `json:"signal"`
+	From   string       `json:"from"`
+	To     string       `json:"to"`
+	Actor  domain.Actor `json:"actor"`
 }
 
 // Filter selects items: by repo and state when set; Waiting keeps only
@@ -248,7 +248,7 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		}
 	case domain.Transitioned:
 		it.State = e.To
-		it.History = append(it.History, Change{Seq: rec.Sequence, At: at, Event: e.Event, From: e.From, To: e.To, Actor: e.Actor})
+		it.History = append(it.History, Change{Seq: rec.Sequence, At: at, Signal: e.Signal, From: e.From, To: e.To, Actor: e.Actor})
 	case domain.SectionAppended:
 		it.Sections = append(it.Sections, Section{Section: e.Section, Actor: e.Actor, At: at})
 	case domain.BranchPushed:
@@ -280,9 +280,9 @@ func (x *index) view(it *Item) Item {
 	v.Owner = workflow.OwnerKind(st.Owner)
 	v.Waiting = v.Owner == domain.KindHuman
 	v.Hint = st.Hint
-	v.Events = x.wf.Events(it.State)
-	if v.Events == nil {
-		v.Events = []string{}
+	v.Signals = x.wf.Signals(it.State)
+	if v.Signals == nil {
+		v.Signals = []string{}
 	}
 	return v
 }

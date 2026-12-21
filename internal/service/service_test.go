@@ -166,8 +166,8 @@ func TestItems(t *testing.T) {
 	if a.Slug != "add-dark-mode" || a.Title != "Add dark mode!" || a.State != "draft" || !a.Waiting || a.Owner != domain.KindHuman {
 		t.Errorf("item = %+v", a)
 	}
-	if !reflect.DeepEqual(a.Events, []string{"start"}) {
-		t.Errorf("events = %v", a.Events)
+	if !reflect.DeepEqual(a.Signals, []string{"start"}) {
+		t.Errorf("signals = %v", a.Signals)
 	}
 
 	it, err := s.Fire("rcy.sh/test", 1, "start", me, "draft", &domain.Section{Kind: "note", Body: "go"})
@@ -182,7 +182,7 @@ func TestItems(t *testing.T) {
 	} else if strings.Contains(err.Error(), "HandleCommand") {
 		t.Errorf("error still wrapped by evoke: %v", err)
 	}
-	if _, err := s.Fire("rcy.sh/test", 1, "approve", me, "", nil); err == nil || !strings.Contains(err.Error(), "(valid: start)") {
+	if _, err := s.Fire("rcy.sh/test", 1, "approve", me, "", nil); err == nil || !strings.Contains(err.Error(), "(valid signals: start)") {
 		t.Errorf("bad event error = %v, want the valid events listed", err)
 	}
 	if _, err := s.Fire("rcy.sh/test", 9, "start", me, "", nil); !errors.Is(err, domain.ErrNotFound) {

@@ -204,7 +204,7 @@ func runStatus(args []string) {
 			fmt.Printf("  #%-4d %-14s %-7s %s%s\n", it.Number, it.State, owner, it.Title, detail(it))
 			if it.Waiting {
 				waiting = append(waiting, fmt.Sprintf("  %s#%d %s: %s, then fire %s",
-					it.Repo, it.Number, it.State, it.Hint, strings.Join(it.Events, " or ")))
+					it.Repo, it.Number, it.State, it.Hint, strings.Join(it.Signals, " or ")))
 			}
 		}
 	}
@@ -252,7 +252,7 @@ func runFire(args []string) {
 	as := fs.String("as", domain.KindHuman, "fire as human or engine (engine: to drive the engine's states by hand)")
 	pos := parse(fs, args)
 	if len(pos) != 2 {
-		fatalf("usage: orange fire N <event> [-m note] [-expect state] [-as engine]")
+		fatalf("usage: orange fire N <signal> [-m note] [-expect state] [-as engine]")
 	}
 	c := client.New(home())
 	repo, n := itemRef(c, *repoFlag, pos[0])
@@ -263,59 +263,59 @@ func runFire(args []string) {
 	fire(c, repo, n, pos[1], *note, *expect, by)
 }
 
-// fire fires event on item n of repo, with note (if any) as a section,
+// fire fires signal on item n of repo, with note (if any) as a section,
 // and prints the move.
-func fire(c *client.Client, repo string, n int, event, note, expect string, by domain.Actor) {
-	req := api.FireRequest{Repo: repo, Number: n, Event: event, ExpectState: expect, Actor: &by}
+func fire(c *client.Client, repo string, n int, signal, note, expect string, by domain.Actor) {
+	req := api.FireRequest{Repo: repo, Number: n, Signal: signal, ExpectState: expect, Actor: &by}
 	if note != "" {
-		req.Note = &domain.Section{Kind: noteKind(event), Body: note}
+		req.Note = &domain.Section{Kind: noteKind(signal), Body: note}
 	}
 	it, err := c.Fire(req)
 	check(err)
 	last := it.History[len(it.History)-1]
-	fmt.Printf("%s#%d: %s --%s--> %s\n", it.Repo, it.Number, last.From, last.Event, last.To)
+	fmt.Printf("%s#%d: %s --%s--> %s\n", it.Repo, it.Number, last.From, last.Signal, last.To)
 }
 
-// runShortcut is `orange approve|revise|retry N`: fire event as you. For
+// runShortcut is `orange approve|revise|retry N`: fire signal as you. For
 // revise and retry (askNote), the note (your feedback or answers) comes
 // from -m, or else from $EDITOR, which shows the item for reference; an
 // empty note cancels. With an -m, approve records it too.
-func runShortcut(event string, askNote bool, args []string) {
-	fs := flag.NewFlagSet("orange "+event, flag.ExitOnError)
+func runShortcut(signal string, askNote bool, args []string) {
+	fs := flag.NewFlagSet("orange "+signal, flag.ExitOnError)
 	repoFlag := fs.String("repo", "", "the repo (see 'orange help')")
-	note := fs.String("m", "", "the "+noteKind(event)+" to record with it")
+	note := fs.String("m", "", "the "+noteKind(signal)+" to record with it")
 	pos := parse(fs, args)
 	if len(pos) != 1 {
-		fatalf("usage: orange %s N [-m %s]", event, noteKind(event))
+		fatalf("usage: orange %s N [-m %s]", signal, noteKind(signal))
 	}
 	c := client.New(home())
 	repo, n := itemRef(c, *repoFlag, pos[0])
 	if askNote && *note == "" {
 		it, err := c.Item(repo, n)
 		check(err)
-		text, err := editText(noteTemplate(it, event))
+		text, err := editText(noteTemplate(it, signal))
 		check(err)
 		text, _, _ = strings.Cut(text, scissors)
 		if *note = strings.TrimSpace(text); *note == "" {
-			fatalf("empty %s; nothing fired", noteKind(event))
+			fatalf("empty %s; nothing fired", noteKind(signal))
 		}
 	}
-	fire(c, repo, n, event, *note, "", me())
+	fire(c, repo, n, signal, *note, "", me())
 }
 
 // noteTemplate is what $EDITOR opens for revise and retry: room for the
 // note above the scissors line, and the item below it for reference.
-func noteTemplate(it service.Item, event string) string {
+func noteTemplate(it service.Item, signal string) string {
 	return "\n\n" + scissors + "\n" +
-		"# Your " + noteKind(event) + " for " + it.Repo + "#" + strconv.Itoa(it.Number) + ", sent with '" + event + "'.\n" +
+		"# Your " + noteKind(signal) + " for " + it.Repo + "#" + strconv.Itoa(it.Number) + ", sent with '" + signal + "'.\n" +
 		"# Write it above the line; everything from the line down is ignored, and\n" +
-		"# an empty " + noteKind(event) + " fires nothing. The item, for reference:\n\n" +
+		"# an empty " + noteKind(signal) + " fires nothing. The item, for reference:\n\n" +
 		service.Markdown(it)
 }
 
-// noteKind is the kind of section a note becomes with event.
-func noteKind(event string) string {
-	switch event {
+// noteKind is the kind of section a note becomes with signal.
+func noteKind(signal string) string {
+	switch signal {
 	case "revise":
 		return "feedback"
 	case "retry":

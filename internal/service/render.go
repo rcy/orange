@@ -46,10 +46,10 @@ func Markdown(it Item) string {
 	b.WriteString("\n## History\n\n")
 	fmt.Fprintf(&b, "- %s created in %s\n", it.Created.Format(stamp), firstState(it))
 	for _, c := range it.History {
-		fmt.Fprintf(&b, "- %s %s --%s--> %s (%s)\n", c.At.Format(stamp), c.From, c.Event, c.To, who(c.Actor))
+		fmt.Fprintf(&b, "- %s %s --%s--> %s (%s)\n", c.At.Format(stamp), c.From, c.Signal, c.To, who(c.Actor))
 	}
 	if it.Waiting {
-		fmt.Fprintf(&b, "\nWaiting for you: %s\n", strings.Join(it.Events, ", "))
+		fmt.Fprintf(&b, "\nWaiting for you: %s\n", strings.Join(it.Signals, ", "))
 	}
 	return b.String()
 }

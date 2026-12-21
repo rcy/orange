@@ -6,8 +6,10 @@
 //
 // A Repo is a remote orange works on, registered by name (rcy.sh/test). An
 // Item is one piece of work in a repo, numbered per repo, that moves through
-// workflow.Default's states only by Fire. Every Fire names an Actor, and an
-// actor may only fire the events the workflow allows it to: by default
+// workflow.Default's states only by Fire, which fires a signal (start,
+// approve, done, ...) and records the move as a Transitioned event. Every
+// Fire names an Actor, and an actor may only fire the signals the workflow
+// allows it to: by default
 // those that leave states it owns (humans the states waiting on a human,
 // the engine the rest), and some shared ones (merged).
 //
@@ -32,8 +34,8 @@ var (
 	ErrNotFound   = errors.New("not found")                         // the repo or item doesn't exist
 	ErrExists     = errors.New("already exists")                    // it was already created
 	ErrInvalid    = errors.New("invalid")                           // a missing or bad field
-	ErrBadEvent   = errors.New("event not valid in state")          // no such transition
-	ErrNotAllowed = errors.New("actor may not fire event")          // the state isn't the actor's
+	ErrBadSignal  = errors.New("signal not valid in state")         // no such transition
+	ErrNotAllowed = errors.New("actor may not fire signal")         // the state isn't the actor's
 	ErrConflict   = errors.New("item is not in the expected state") // ExpectState didn't match
 )
 

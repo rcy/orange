@@ -1,11 +1,11 @@
 // Package workflow is orange's state machine: the states an item moves
-// through, and the events that move it. It is plain data, applied by the
+// through, and the signals that move it. It is plain data, applied by the
 // service's Item aggregate (internal/domain), which records every move in
 // the event log.
 //
 // Each state has an owner, who acts next on items in it: a human (you:
 // approve a plan, answer questions, review a branch) or the engine (plan,
-// code, notice a merge). Each transition says who may fire its event; by
+// code, notice a merge). Each transition says who may fire its signal; by
 // default that's the owner of the state it leaves, but some are shared:
 // the engine fires merged when it sees a branch land, and you can too.
 //
@@ -25,17 +25,17 @@ type State struct {
 	Hint  string // for states waiting on a human: what to do
 }
 
-// Who may fire a transition's event.
+// Who may fire a transition's signal.
 const (
 	Human  = "human"
 	Engine = "engine"
 )
 
-// Transition is one edge: the event Event moves an item in From to To. By
+// Transition is one edge: the signal Signal moves an item in From to To. By
 // lists who may fire it (Human, Engine); empty means the owner of From.
 type Transition struct {
-	From, Event, To string
-	By              []string
+	From, Signal, To string
+	By               []string
 }
 
 // Workflow is a state machine: its states and the transitions between them.
@@ -47,8 +47,8 @@ type Workflow struct {
 // Final is the state whose items are done.
 const Final = "done"
 
-func edge(from, event, to string, by ...string) Transition {
-	return Transition{From: from, Event: event, To: to, By: by}
+func edge(from, signal, to string, by ...string) Transition {
+	return Transition{From: from, Signal: signal, To: to, By: by}
 }
 
 // Default is the orange service's workflow. Review and merge happen on the
@@ -92,11 +92,11 @@ var Default = Workflow{
 // or "" for a final state.
 func OwnerKind(owner string) string { return owner }
 
-// Allowed reports whether an actor of kind may fire event in state from:
+// Allowed reports whether an actor of kind may fire signal in state from:
 // the transition's By, or else the owner of from.
-func (w Workflow) Allowed(from, event, kind string) bool {
+func (w Workflow) Allowed(from, signal, kind string) bool {
 	for _, tr := range w.Transitions {
-		if tr.From != from || tr.Event != event {
+		if tr.From != from || tr.Signal != signal {
 			continue
 		}
 		if len(tr.By) == 0 {
@@ -113,10 +113,10 @@ func (w Workflow) Allowed(from, event, kind string) bool {
 	return false
 }
 
-// Who returns who may fire event in state from, for messages.
-func (w Workflow) Who(from, event string) []string {
+// Who returns who may fire signal in state from, for messages.
+func (w Workflow) Who(from, signal string) []string {
 	for _, tr := range w.Transitions {
-		if tr.From == from && tr.Event == event {
+		if tr.From == from && tr.Signal == signal {
 			if len(tr.By) > 0 {
 				return tr.By
 			}
@@ -137,31 +137,31 @@ func (w Workflow) State(name string) (State, bool) {
 	return State{}, false
 }
 
-// Next returns the state event moves an item in from to.
-func (w Workflow) Next(from, event string) (string, bool) {
+// Next returns the state signal moves an item in from to.
+func (w Workflow) Next(from, signal string) (string, bool) {
 	for _, t := range w.Transitions {
-		if t.From == from && t.Event == event {
+		if t.From == from && t.Signal == signal {
 			return t.To, true
 		}
 	}
 	return "", false
 }
 
-// Events returns the events valid in state from, in table order.
-func (w Workflow) Events(from string) []string {
+// Signals returns the signals valid in state from, in table order.
+func (w Workflow) Signals(from string) []string {
 	var evs []string
 	for _, t := range w.Transitions {
 		if t.From == from {
-			evs = append(evs, t.Event)
+			evs = append(evs, t.Signal)
 		}
 	}
 	return evs
 }
 
-var eventName = regexp.MustCompile(`^\S+$`)
+var signalName = regexp.MustCompile(`^\S+$`)
 
 // Validate checks the table: state names are unique, every transition joins
-// known states, and no (From, Event) pair appears twice.
+// known states, and no (From, Signal) pair appears twice.
 func (w Workflow) Validate() error {
 	var errs []error
 	names := map[string]bool{}
@@ -177,22 +177,22 @@ func (w Workflow) Validate() error {
 	seen := map[[2]string]bool{}
 	for _, t := range w.Transitions {
 		if !names[t.From] {
-			errs = append(errs, fmt.Errorf("transition %s --%s--> %s: unknown state %q", t.From, t.Event, t.To, t.From))
+			errs = append(errs, fmt.Errorf("transition %s --%s--> %s: unknown state %q", t.From, t.Signal, t.To, t.From))
 		}
 		if !names[t.To] {
-			errs = append(errs, fmt.Errorf("transition %s --%s--> %s: unknown state %q", t.From, t.Event, t.To, t.To))
+			errs = append(errs, fmt.Errorf("transition %s --%s--> %s: unknown state %q", t.From, t.Signal, t.To, t.To))
 		}
-		if !eventName.MatchString(t.Event) {
-			errs = append(errs, fmt.Errorf("transition %s --%s--> %s: bad event name", t.From, t.Event, t.To))
+		if !signalName.MatchString(t.Signal) {
+			errs = append(errs, fmt.Errorf("transition %s --%s--> %s: bad signal name", t.From, t.Signal, t.To))
 		}
 		for _, b := range t.By {
 			if b != Human && b != Engine {
-				errs = append(errs, fmt.Errorf("transition %s --%s--> %s: By %q is not %q or %q", t.From, t.Event, t.To, b, Human, Engine))
+				errs = append(errs, fmt.Errorf("transition %s --%s--> %s: By %q is not %q or %q", t.From, t.Signal, t.To, b, Human, Engine))
 			}
 		}
-		k := [2]string{t.From, t.Event}
+		k := [2]string{t.From, t.Signal}
 		if seen[k] {
-			errs = append(errs, fmt.Errorf("event %q appears twice from %q", t.Event, t.From))
+			errs = append(errs, fmt.Errorf("signal %q appears twice from %q", t.Signal, t.From))
 		}
 		seen[k] = true
 	}
