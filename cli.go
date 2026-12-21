@@ -370,18 +370,27 @@ func runStatus(args []string) {
 	fmt.Printf("%d waiting for you:\n%s\n", len(waiting), strings.Join(waiting, "\n"))
 }
 
-// detail is what status adds to an item's line: the run in progress, or
-// the branch waiting for review.
+// detail is what status adds to an item's line: which step of a split it
+// is, and the run in progress, the branch waiting for review, or where a
+// split is.
 func detail(it service.Item) string {
+	var out string
+	if it.Parent != nil {
+		out = fmt.Sprintf("   (step %d/%d of #%d)", it.Step, it.Steps, it.Parent.Number)
+	}
 	for _, r := range it.Runs {
 		if r.Running {
-			return fmt.Sprintf("   (%s run %s: orange run %s -f)", r.Stage, r.ID.String()[:8], r.ID.String()[:8])
+			return out + fmt.Sprintf("   (%s run %s: orange run %s -f)", r.Stage, r.ID.String()[:8], r.ID.String()[:8])
 		}
 	}
-	if it.State == "code-review" && it.Branch != nil {
-		return fmt.Sprintf("   (%s @ %s)", it.Branch.Name, it.Branch.HeadSHA[:min(7, len(it.Branch.HeadSHA))])
+	switch {
+	case it.State == "code-review" && it.Branch != nil:
+		out += fmt.Sprintf("   (%s @ %s)", it.Branch.Name, it.Branch.HeadSHA[:min(7, len(it.Branch.HeadSHA))])
+	case it.State == "split" && len(it.Children) > 0:
+		c := it.Children[len(it.Children)-1]
+		out += fmt.Sprintf("   (on step %d/%d: #%d, %s)", c.Step, it.Steps, c.Number, c.State)
 	}
-	return ""
+	return out
 }
 
 func runShow(args []string) {

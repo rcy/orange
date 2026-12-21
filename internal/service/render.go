@@ -27,6 +27,9 @@ func Markdown(it Item) string {
 			fmt.Fprintf(&b, "from: %s\n", it.Link.Ref)
 		}
 	}
+	if it.Parent != nil {
+		fmt.Fprintf(&b, "step: %d of %d of #%d\n", it.Step, it.Steps, it.Parent.Number)
+	}
 	if it.Test != "" {
 		fmt.Fprintf(&b, "test: %s\n", it.Test)
 	}
@@ -40,6 +43,12 @@ func Markdown(it Item) string {
 	}
 	for _, s := range it.Sections {
 		fmt.Fprintf(&b, "\n## %s (%s, %s)\n\n%s\n", s.Heading, s.At.Format(stamp), who(s.Actor), s.Body)
+	}
+	if len(it.Children) > 0 {
+		b.WriteString("\n## Steps\n\n")
+		for _, c := range it.Children {
+			fmt.Fprintf(&b, "%d. #%d (%s)\n", c.Step, c.Number, c.State)
+		}
 	}
 	if br := it.Branch; br != nil {
 		fmt.Fprintf(&b, "\n## Branch\n\n`%s` on %s at `%s` (from `%s`), pushed %s\n", br.Name, br.Remote, short(br.HeadSHA), short(br.BaseSHA), br.At.Format(stamp))

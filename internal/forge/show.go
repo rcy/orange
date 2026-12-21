@@ -144,6 +144,10 @@ func posts(it service.Item) []post {
 			out = append(out, post{key, "### Implemented\n\n" + s.Body + "\n\n`/revise <feedback>` for changes, or merge the branch.", s.Seq})
 		case "merged":
 			out = append(out, post{key, "### Merged\n\n" + s.Body, s.Seq})
+		case "split":
+			out = append(out, post{key, "### Split\n\n" + s.Body + "\n\n`/approve` to have orange do it in these steps, one at a time (each its own issue), or `/revise <feedback>` for another plan.", s.Seq})
+		case "steps":
+			out = append(out, post{key, s.Body, s.Seq})
 		}
 	}
 	for _, h := range it.History {

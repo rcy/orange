@@ -237,8 +237,21 @@ func (p *Poller) syncRepo(ctx context.Context, c *tangled.Client, r service.Repo
 // take makes an item of an issue assigned to orange.
 func (p *Poller) take(ctx context.Context, c *tangled.Client, r service.Repo, t tangled.TicketView) (service.Item, error) {
 	by := p.person(ctx, c, t.Author)
-	it, err := p.svc.CreateItemAs(r.Name, tangled.Text(t.Value.Title), tangled.Text(t.Value.Body), by,
-		service.ItemOrigin{Number: t.Number(), Ref: t.URI})
+	body, origin := tangled.Text(t.Value.Body), service.ItemOrigin{Number: t.Number(), Ref: t.URI}
+	if parent, step, rest, ok := service.ParseStepMarker(body); ok && t.Author == c.DID {
+		// A step of a split, opened by orange: whichever of the engine and
+		// the poller gets to it first makes its item.
+		if _, err := p.svc.ItemByID(parent); err == nil {
+			body, origin.Parent, origin.Step = rest, parent, step
+			by = domain.Actor{Kind: domain.KindEngine, ID: "orange", Source: "tangled"}
+		}
+	}
+	it, err := p.svc.CreateItemAs(r.Name, tangled.Text(t.Value.Title), body, by, origin)
+	if errors.Is(err, domain.ErrExists) && origin.Parent != uuid.Nil {
+		if it, ok := p.svc.ItemByRef(t.URI); ok {
+			return it, nil // the engine made it meanwhile
+		}
+	}
 	if err != nil {
 		return it, err
 	}

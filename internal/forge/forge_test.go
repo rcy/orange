@@ -551,3 +551,41 @@ func TestShowsAtOnce(t *testing.T) {
 	}
 	t.Fatalf("not shown at once: labels %v, posts %q", f.tw.labelsOf(5), f.tw.botPosts())
 }
+
+// TestStepIssues: a step's issue, opened by orange, is taken in as that
+// step (if the poller sees it before the engine records it), and splits
+// and step notes are posted.
+func TestStepIssues(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	f.tw.issue(5, "Big job", "open", botDID)
+	f.p.Step(ctx)
+	p := f.item(t, 5)
+	steps := []domain.Step{{Title: "One", Request: "Do one."}, {Title: "Two", Request: "Do two."}}
+	f.svc.Fire(repoName, 5, "start", me, "draft", nil)
+	f.svc.Fire(repoName, 5, "start", engineActor, "plan", nil)
+	f.svc.Fire(repoName, 5, "done", engineActor, "planning", &domain.Section{Kind: "split", Heading: "Split", Body: "In two.", Steps: steps})
+
+	f.tw.mu.Lock()
+	uri := "at://" + repoDID + "/" + tangled.NSIDTicket + "/6"
+	f.tw.tickets = append(f.tw.tickets, map[string]any{"uri": uri, "cid": "c6", "author": botDID, "state": "open",
+		"value": map[string]any{"title": map[string]any{"text": "One"}, "body": map[string]any{"text": "Do one.\n\n" + service.StepMarker(p.ID, 1)},
+			"assignees": []string{botDID}, "state": "open"}})
+	f.tw.mu.Unlock()
+	f.p.Step(ctx)
+	one := f.item(t, 6)
+	if one.Parent == nil || one.Parent.Number != 5 || one.Step != 1 || one.Body != "Do one." || one.CreatedBy.Kind != domain.KindEngine {
+		t.Errorf("step issue taken in as %+v (parent %+v)", one, one.Parent)
+	}
+	if again, err := f.svc.NewStep(ctx, f.item(t, 5), 1, engineActor); err != nil || again.ID != one.ID {
+		t.Errorf("the engine, after: %v, #%d", err, again.Number)
+	}
+
+	var split bool
+	for _, post := range f.tw.botPosts() {
+		split = split || strings.HasPrefix(post, "### Split") && strings.Contains(post, "In two.") && strings.Contains(post, "`/approve`")
+	}
+	if !split {
+		t.Errorf("no split post on #5: %q", f.tw.botPosts())
+	}
+}

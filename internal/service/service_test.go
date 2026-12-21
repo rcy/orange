@@ -784,3 +784,48 @@ func TestSplitItems(t *testing.T) {
 		t.Errorf("after replay: %+v", p2.Children)
 	}
 }
+
+// TestNewStepOpensAnIssue: on Tangled a step is an issue orange opens,
+// with a marker; one it opened before (a timeout, a restart) is found
+// rather than opened again.
+func TestNewStepOpensAnIssue(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		s := open(t, t.TempDir())
+		r := remote.Remote{Name: "did:plc:owner/test", Forge: remote.Tangled, URL: bareRemote(t, "main")}
+		addRepo(t, s, r)
+		c, issues := fakeTangled(t, timeout)
+		s.tg.client = c
+		p, _ := s.CreateItem(r.Name, "Big job", "All of it.", me)
+		steps := []domain.Step{{Title: "One", Request: "Do one."}, {Title: "Two", Request: "Do two."}}
+		p, _ = s.AppendSection(r.Name, p.Number, domain.Section{Kind: "split", Body: "x", Steps: steps}, engine)
+		one, err := s.NewStep(context.Background(), p, 1, engine)
+		if err != nil {
+			t.Fatalf("timeout=%v: %v", timeout, err)
+		}
+		text := (*issues)[0]["value"].(map[string]any)["body"].(map[string]any)["text"].(string)
+		if len(*issues) != 1 || one.Number != 12 || one.Parent == nil || one.Step != 1 || one.Title != "One" ||
+			!strings.Contains(text, StepMarker(p.ID, 1)) || strings.Contains(one.Body, "orange:step") || !strings.HasPrefix(one.Body, "Do one.") {
+			t.Errorf("timeout=%v: %d issues; step %+v\n%s", timeout, len(*issues), one, text)
+		}
+		// Step 2's issue was opened, but orange stopped before recording it.
+		*issues = append(*issues, map[string]any{"uri": "at://did:plc:repo/" + tangled.NSIDTicket + "/20", "cid": "c", "author": "did:plc:bot", "state": "open",
+			"value": map[string]any{"title": map[string]any{"text": "Two"}, "body": map[string]any{"text": "Do two.\n\n" + StepMarker(p.ID, 2)}}})
+		p, _ = s.Item(r.Name, p.Number)
+		two, err := s.NewStep(context.Background(), p, 2, engine)
+		if err != nil || two.Number != 20 || len(*issues) != 2 {
+			t.Errorf("timeout=%v: step 2: %v, #%d, %d issues", timeout, err, two.Number, len(*issues))
+		}
+		s.Close()
+	}
+}
+
+func TestStepMarker(t *testing.T) {
+	id := uuid.New()
+	p, k, rest, ok := ParseStepMarker("Do it.\n\n" + StepMarker(id, 3))
+	if !ok || p != id || k != 3 || rest != "Do it." {
+		t.Errorf("ParseStepMarker = %v %d %q %v", p, k, rest, ok)
+	}
+	if _, _, _, ok := ParseStepMarker("<!-- orange:section-1 -->"); ok {
+		t.Error("a post marker read as a step marker")
+	}
+}
