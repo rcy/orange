@@ -74,7 +74,7 @@ var Default = Workflow{
 		{Name: Abandoned},
 	},
 	Transitions: []Transition{
-		edge("draft", "start", "plan"),
+		edge("draft", "start", "plan", Human, Engine), // the engine starts the steps of a split
 		edge("plan", "start", "planning"),
 		edge("planning", "done", "plan-review"),
 		edge("planning", "fail", "plan-blocked"),
@@ -82,7 +82,7 @@ var Default = Workflow{
 		edge("plan-review", "approve", "code"),
 		edge("plan-review", "revise", "plan"),
 		edge("code", "start", "coding"),
-		edge("code", "split", "split"), // unused until splits return (stage 3)
+		edge("code", "split", "split"), // an approved split: its steps are done one at a time
 		edge("code", "fail", "code-blocked"),
 		edge("coding", "done", "code-review"),
 		edge("coding", "blocked", "code-blocked"),

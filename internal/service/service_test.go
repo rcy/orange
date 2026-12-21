@@ -737,3 +737,50 @@ func TestAddEmptyRepo(t *testing.T) {
 		t.Error("a missing repo was registered")
 	}
 }
+
+// TestSplitItems: steps are items with a parent; the parent lists them in
+// order, and each knows how many steps there are.
+func TestSplitItems(t *testing.T) {
+	s := open(t, t.TempDir())
+	defer func() { s.Close() }() // the one reopened below
+	addRepo(t, s, tangledRemote(t))
+	p, err := s.CreateItem("rcy.sh/test", "big job", "do it all", me)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []domain.Step{{Title: "one", Request: "do one"}, {Title: "two", Request: "do two"}}
+	if _, err := s.AppendSection("rcy.sh/test", p.Number, domain.Section{Kind: "split", Heading: "Split", Body: "in two", Steps: steps}, engine); err != nil {
+		t.Fatal(err)
+	}
+	// Made out of order: the parent still lists them by step.
+	two, err := s.CreateItemAs("rcy.sh/test", "two", "do two", engine, ItemOrigin{Parent: p.ID, Step: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateItemAs("rcy.sh/test", "one", "do one", engine, ItemOrigin{Parent: p.ID, Step: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateItemAs("rcy.sh/test", "two again", "x", engine, ItemOrigin{Parent: p.ID, Step: 2}); !errors.Is(err, domain.ErrExists) {
+		t.Errorf("a second step 2: %v, want ErrExists", err)
+	}
+	p, _ = s.Item("rcy.sh/test", p.Number)
+	if len(p.Children) != 2 || p.Children[0].Step != 1 || p.Children[1].Number != two.Number || p.Steps != 2 || p.Parent != nil {
+		t.Errorf("parent = children %+v, steps %d, parent %+v", p.Children, p.Steps, p.Parent)
+	}
+	two, _ = s.Item("rcy.sh/test", two.Number)
+	if two.Parent == nil || two.Parent.Number != p.Number || two.Step != 2 || two.Steps != 2 {
+		t.Errorf("step = parent %+v, step %d of %d", two.Parent, two.Step, two.Steps)
+	}
+	if got := LatestSplit(p.Sections); len(got) != 2 || got[1].Request != "do two" {
+		t.Errorf("LatestSplit = %+v", got)
+	}
+
+	// Replayed the same.
+	home := s.Home()
+	s.Close()
+	s = open(t, home)
+	p2, _ := s.Item("rcy.sh/test", p.Number)
+	if len(p2.Children) != 2 || p2.Children[0].Step != 1 {
+		t.Errorf("after replay: %+v", p2.Children)
+	}
+}

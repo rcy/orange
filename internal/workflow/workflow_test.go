@@ -43,7 +43,7 @@ func TestAllowed(t *testing.T) {
 		want               bool
 	}{
 		{"draft", "start", Human, true},
-		{"draft", "start", Engine, false},
+		{"draft", "start", Engine, true}, // the steps of a split
 		{"plan", "start", Engine, true},
 		{"plan", "start", Human, false},
 		{"code-review", "revise", Human, true},

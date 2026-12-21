@@ -317,6 +317,9 @@ func (s *Service) CreateItem(repo, title, body string, by domain.Actor) (Item, e
 type ItemOrigin struct {
 	Number int
 	Ref    string
+	// Parent and Step: the item is step Step of Parent's split.
+	Parent uuid.UUID
+	Step   int
 }
 
 // CreateItemAs is CreateItem for an item from outside orange: it takes
@@ -334,6 +337,17 @@ func (s *Service) CreateItemAs(repo, title, body string, by domain.Actor, o Item
 			return Item{}, fmt.Errorf("%s is already %s#%d: %w", o.Ref, it.Repo, it.Number, domain.ErrExists)
 		}
 	}
+	if o.Parent != uuid.Nil {
+		p, err := s.idx.itemByID(o.Parent)
+		if err != nil {
+			return Item{}, err
+		}
+		for _, c := range p.Children {
+			if c.Step == o.Step {
+				return Item{}, fmt.Errorf("step %d of %s#%d is already #%d: %w", o.Step, p.Repo, p.Number, c.Number, domain.ErrExists)
+			}
+		}
+	}
 	title = strings.TrimSpace(title)
 	n := o.Number
 	if n == 0 {
@@ -342,7 +356,7 @@ func (s *Service) CreateItemAs(repo, title, body string, by domain.Actor, o Item
 		return Item{}, fmt.Errorf("%s#%d already exists: %w", repo, n, domain.ErrExists)
 	}
 	cmd := domain.CreateItem{ID: uuid.New(), RepoID: r.ID, Number: n, Slug: slugFor(title),
-		Title: title, Body: strings.TrimSpace(body), Actor: by, Ref: o.Ref}
+		Title: title, Body: strings.TrimSpace(body), Actor: by, Ref: o.Ref, Parent: o.Parent, Step: o.Step}
 	if err := s.items.Handle(cmd); err != nil {
 		return Item{}, clean(err)
 	}

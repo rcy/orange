@@ -24,6 +24,10 @@ type ItemCreated struct {
 	// Ref is where the item came from outside orange, if it did: a
 	// Tangled issue's at-uri.
 	Ref string `json:"ref,omitempty"`
+	// Parent and Step: the item is step Step (from 1) of the split of the
+	// item Parent.
+	Parent uuid.UUID `json:"parent,omitzero"`
+	Step   int       `json:"step,omitempty"`
 }
 
 // ItemFieldSet: one of ItemFields changed.
@@ -73,6 +77,15 @@ type Section struct {
 	Kind    string `json:"kind"`    // what it is, e.g. "plan", "feedback", "answers", "blocked", "note"
 	Heading string `json:"heading"` // its title; defaults to Kind, capitalized
 	Body    string `json:"body"`
+	// Steps are a split's steps, in order (only on a "split" section).
+	Steps []Step `json:"steps,omitempty"`
+}
+
+// Step is one step of a split: it becomes its own item, titled Title,
+// whose body is Request (what to do, self-contained).
+type Step struct {
+	Title   string `json:"title"`
+	Request string `json:"request"`
 }
 
 // ItemFields are the item settings SetItemField may change. An empty test
@@ -90,6 +103,8 @@ type CreateItem struct {
 	Body   string
 	Actor  Actor
 	Ref    string
+	Parent uuid.UUID // with Step: a step of Parent's split
+	Step   int
 }
 
 func (c CreateItem) AggregateID() uuid.UUID { return c.ID }
@@ -237,12 +252,15 @@ func (it *Item) create(c CreateItem) ([]evoke.Event, error) {
 	if c.RepoID == uuid.Nil || c.Number < 1 || c.Slug == "" || strings.TrimSpace(c.Title) == "" {
 		return nil, fmt.Errorf("item needs a repo, a number, a slug and a title: %w", ErrInvalid)
 	}
+	if (c.Parent == uuid.Nil) != (c.Step == 0) || c.Step < 0 {
+		return nil, fmt.Errorf("a step needs both its parent and its number: %w", ErrInvalid)
+	}
 	if len(it.WF.States) == 0 {
 		return nil, fmt.Errorf("item: no workflow: %w", ErrInvalid)
 	}
 	return []evoke.Event{ItemCreated{
 		RepoID: c.RepoID, Number: c.Number, Slug: c.Slug, Title: c.Title, Body: c.Body,
-		State: it.WF.States[0].Name, Actor: c.Actor, Ref: c.Ref,
+		State: it.WF.States[0].Name, Actor: c.Actor, Ref: c.Ref, Parent: c.Parent, Step: c.Step,
 	}}, nil
 }
 
@@ -286,6 +304,14 @@ func checkSection(s Section) (Section, error) {
 	s.Body = strings.TrimSpace(s.Body)
 	if s.Kind == "" || s.Body == "" {
 		return s, fmt.Errorf("a section needs a kind and a body: %w", ErrInvalid)
+	}
+	if s.Kind == "split" && len(s.Steps) < 2 {
+		return s, fmt.Errorf("a split needs at least two steps: %w", ErrInvalid)
+	}
+	for i, st := range s.Steps {
+		if strings.TrimSpace(st.Title) == "" || strings.TrimSpace(st.Request) == "" {
+			return s, fmt.Errorf("step %d needs a title and a request: %w", i+1, ErrInvalid)
+		}
 	}
 	if strings.TrimSpace(s.Heading) == "" {
 		s.Heading = strings.ToUpper(s.Kind[:1]) + s.Kind[1:]

@@ -187,8 +187,8 @@ func TestFireRules(t *testing.T) {
 	if _, err := do(t, it, Fire{ID: it.ID, Signal: "approve", Actor: me}); !errors.Is(err, ErrBadSignal) {
 		t.Errorf("approve a draft: %v, want ErrBadSignal", err)
 	}
-	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
-		t.Errorf("engine starts a draft: %v, want ErrNotAllowed", err)
+	if _, err := do(t, it, Fire{ID: it.ID, Signal: "abandon", Actor: engine}); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("engine abandons a draft: %v, want ErrNotAllowed", err)
 	}
 	if _, err := do(t, it, Fire{ID: it.ID, Signal: "start", Actor: Actor{}}); !errors.Is(err, ErrNotAllowed) {
 		t.Errorf("no actor kind: %v, want ErrNotAllowed", err)

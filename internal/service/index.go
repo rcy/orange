@@ -57,8 +57,27 @@ type Item struct {
 	// Link is where the item came from outside orange, if it did.
 	Link *Link `json:"link,omitempty"`
 
-	runIDs []uuid.UUID
-	refs   map[string]bool // what it has taken in from outside orange
+	// A step of a split: Parent is the split item, Step this one's place
+	// (from 1) of Steps. A split item lists its steps' items, in order, as
+	// Children.
+	Parent   *ItemRef  `json:"parent,omitempty"`
+	Step     int       `json:"step,omitempty"`
+	Steps    int       `json:"steps,omitempty"`
+	Children []ItemRef `json:"children,omitempty"`
+
+	parentID uuid.UUID
+	children []uuid.UUID // by step
+	runIDs   []uuid.UUID
+	refs     map[string]bool // what it has taken in from outside orange
+}
+
+// ItemRef names an item, with its state.
+type ItemRef struct {
+	ID     uuid.UUID `json:"id"`
+	Repo   string    `json:"repo"`
+	Number int       `json:"number"`
+	Step   int       `json:"step,omitempty"`
+	State  string    `json:"state"`
 }
 
 // Link is an item's origin outside orange: a Tangled issue.
@@ -256,6 +275,15 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 			x.byLink[e.Ref] = it.ID
 		}
 		x.items[it.ID] = it
+		if e.Parent != uuid.Nil {
+			p, ok := x.items[e.Parent]
+			if !ok {
+				return fmt.Errorf("item %s: unknown parent %s", rec.AggregateID, e.Parent)
+			}
+			it.parentID, it.Step = e.Parent, e.Step
+			p.children = append(p.children, it.ID)
+			sort.SliceStable(p.children, func(i, j int) bool { return x.items[p.children[i]].Step < x.items[p.children[j]].Step })
+		}
 		x.byRef[itemKey{e.RepoID, e.Number}] = it.ID
 		if e.Number > x.lastNum[e.RepoID] {
 			x.lastNum[e.RepoID] = e.Number
@@ -324,7 +352,44 @@ func (x *index) view(it *Item) Item {
 	if v.Signals == nil {
 		v.Signals = []string{}
 	}
+	v.parentID, v.children = uuid.Nil, nil
+	if p, ok := x.items[it.parentID]; ok {
+		r := x.itemRef(p)
+		v.Parent = &r
+		v.Steps = len(LatestSplit(p.Sections))
+	}
+	if len(it.children) > 0 {
+		v.Children = make([]ItemRef, 0, len(it.children))
+		for _, id := range it.children {
+			v.Children = append(v.Children, x.itemRef(x.items[id]))
+		}
+	}
+	if s := LatestSplit(it.Sections); len(s) > 0 {
+		v.Steps = len(s)
+	}
 	return v
+}
+
+func (x *index) itemRef(it *Item) ItemRef {
+	name := it.Repo
+	if r, ok := x.repos[it.RepoID]; ok {
+		name = r.Name
+	}
+	return ItemRef{ID: it.ID, Repo: name, Number: it.Number, Step: it.Step, State: it.State}
+}
+
+// LatestSplit is the steps of the item's latest split, if its latest plan
+// or split is one (a revise may have turned a split back into a plan).
+func LatestSplit(secs []Section) []domain.Step {
+	for i := len(secs) - 1; i >= 0; i-- {
+		switch secs[i].Kind {
+		case "split":
+			return secs[i].Steps
+		case "plan":
+			return nil
+		}
+	}
+	return nil
 }
 
 func (x *index) repo(name string) (Repo, error) {
