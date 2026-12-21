@@ -1,10 +1,12 @@
 package gitutil
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -84,11 +86,14 @@ func MergeBase(dir, a, b string) (string, error) {
 //
 //   - "merged": head is an ancestor of baseRef (a merge commit or a
 //     fast-forward);
-//   - "applied": every file the branch changed has the same content on
-//     baseRef as at head (a squash merge, a rebase, or a forge applying the
-//     branch as a patch, which all make new commits).
+//   - "applied": the branch's changes are in baseRef though its commits
+//     aren't (a squash merge, a rebase, or a forge applying the branch as a
+//     patch, which all make new commits): either every file the branch
+//     changed has the same content on baseRef as at head, or, when others
+//     have since changed those files too, the branch's diff (base..head)
+//     applies to baseRef in reverse, which means it is there.
 //
-// The second is a judgement, not proof: it can also be true if the same
+// "applied" is a judgement, not proof: it can also be true if the same
 // change was made separately. A branch that changed nothing is never
 // merged.
 func IsMerged(clone, head, base, baseRef string) (bool, string, error) {
@@ -106,10 +111,50 @@ func IsMerged(clone, head, base, baseRef string) (bool, string, error) {
 	switch err := gitCommand(args...).Run(); {
 	case err == nil:
 		return true, "applied", nil
-	case isExit(err, 1):
-		return false, "", nil
-	default:
+	case !isExit(err, 1):
 		return false, "", fmt.Errorf("git diff %s %s: %w", head, baseRef, err)
+	}
+	// The files differ: maybe others changed them too since. Is the branch's
+	// diff in baseRef anyway?
+	in, err := patchIn(clone, base, head, baseRef)
+	if err != nil {
+		return false, "", err
+	}
+	if in {
+		return true, "applied", nil
+	}
+	return false, "", nil
+}
+
+// patchIn reports whether the diff base..head is in ref: whether it
+// applies in reverse to ref's tree. It works in a throwaway index, so no
+// files are touched.
+func patchIn(clone, base, head, ref string) (bool, error) {
+	dir, err := os.MkdirTemp("", "orange-index-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(dir)
+	env := append(safeEnv(), "GIT_INDEX_FILE="+filepath.Join(dir, "index"))
+	read := gitCommand("-C", clone, "read-tree", ref)
+	read.Env = env
+	if out, err := read.CombinedOutput(); err != nil {
+		return false, fmt.Errorf("git read-tree %s: %w: %s", ref, err, strings.TrimSpace(string(out)))
+	}
+	diff, err := gitCommand("-C", clone, "diff", "--binary", "--no-renames", base, head).Output()
+	if err != nil {
+		return false, fmt.Errorf("git diff %s %s: %w", base, head, err)
+	}
+	apply := gitCommand("-C", clone, "apply", "--cached", "--reverse", "--check")
+	apply.Env = env
+	apply.Stdin = bytes.NewReader(diff)
+	switch err := apply.Run(); {
+	case err == nil:
+		return true, nil
+	case isExit(err, 1):
+		return false, nil // doesn't apply: not (all) there
+	default:
+		return false, fmt.Errorf("git apply --reverse --check: %w", err)
 	}
 }
 

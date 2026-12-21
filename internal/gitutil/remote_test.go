@@ -306,3 +306,47 @@ func TestSafeEnv(t *testing.T) {
 		t.Errorf("safeEnv lost the rest:\n%s", env)
 	}
 }
+
+// TestIsMergedAfterOthersChangedTheFile: the branch's changes landed (as a
+// patch, so as new commits), but meanwhile another change edited the same
+// file elsewhere, so the file isn't the branch's any more. It still counts
+// as applied; until it lands, it doesn't.
+func TestIsMergedAfterOthersChangedTheFile(t *testing.T) {
+	w := newWorld(t)
+	write(t, filepath.Join(w.mine, "a.txt"), "one\ntwo\nthree\nfour\nfive\n")
+	sh(t, w.mine, "commit", "-q", "-am", "longer a")
+	sh(t, w.mine, "push", "-q", "origin", "main")
+	Fetch(w.clone)
+	wt := filepath.Join(w.dir, "worktrees", "1-x")
+	if err := EnsureWorktreeFrom(w.clone, wt, "orange/1-x", "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(wt, "a.txt"), "one\ntwo\nthree\nfour\nfive\nsix (the work)\n")
+	sh(t, wt, "commit", "-q", "-am", "the work")
+	head, err := Push(wt, "orange/1-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, _ := MergeBase(wt, head, "origin/main")
+
+	// Someone else changes the top of a.txt first.
+	w.land(t, func() {
+		write(t, filepath.Join(w.mine, "a.txt"), "ONE (someone else)\ntwo\nthree\nfour\nfive\n")
+		sh(t, w.mine, "commit", "-q", "-am", "someone else")
+	})
+	if ok, _, err := IsMerged(w.clone, head, base, "origin/main"); err != nil || ok {
+		t.Fatalf("before the work lands: %v, %v; want not merged", ok, err)
+	}
+	// Then the forge applies the branch as a patch.
+	w.land(t, func() {
+		sh(t, w.mine, "fetch", "-q", "origin")
+		patch := sh(t, w.mine, "diff", base, "origin/orange/1-x")
+		write(t, filepath.Join(w.dir, "p.diff"), patch+"\n")
+		sh(t, w.mine, "apply", filepath.Join(w.dir, "p.diff"))
+		sh(t, w.mine, "commit", "-q", "-am", "applied by the forge")
+	})
+	ok, how, err := IsMerged(w.clone, head, base, "origin/main")
+	if err != nil || !ok || how != "applied" {
+		t.Errorf("after it lands: %v %q, %v; want applied", ok, how, err)
+	}
+}
