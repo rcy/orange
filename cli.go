@@ -139,7 +139,7 @@ func runInit(args []string) {
 	} else {
 		fmt.Printf("  test:    none yet; set one with: orange set -repo %s test \"<command>\"\n", res.Repo.Name)
 	}
-	fmt.Printf("  acts as: %s (its key only)\n", res.Clone.Account)
+	fmt.Printf("  acts as: %s (key %s)\n", res.Clone.Account, acct.Fingerprint)
 	if res.Clone.PushError == "" {
 		fmt.Printf("  push:    ok (a dry-run push was accepted)\n")
 	} else {
