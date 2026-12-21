@@ -23,6 +23,7 @@ import (
 	"orange/internal/engine"
 	"orange/internal/remote"
 	"orange/internal/service"
+	"orange/internal/tangled"
 	"orange/internal/transcript"
 
 	"golang.org/x/term"
@@ -761,5 +762,52 @@ func runPrompt(args []string) {
 		_, err = c.SetPrompt(r.Name, stage, text)
 		check(err)
 		fmt.Printf("%s: %s prompt set\n", r.Name, stage)
+	}
+}
+
+// runTangled is `orange tangled probe <owner/name> [-yes]`: check, as
+// orange's account, everything orange does on a Tangled repo.
+func runTangled(args []string) {
+	usage := "usage: orange tangled probe <owner/name> [-yes]"
+	if len(args) == 0 || args[0] != "probe" {
+		fatalf("%s", usage)
+	}
+	fs := flag.NewFlagSet("orange tangled probe", flag.ExitOnError)
+	yes := fs.Bool("yes", false, "don't ask first")
+	pos := parse(fs, args[1:])
+	if len(pos) != 1 {
+		fatalf("%s", usage)
+	}
+	c := client.New(home())
+	a, err := c.Account()
+	check(err)
+	fmt.Printf("This probes %s as %s. It writes there:\n", pos[0], a.Handle)
+	fmt.Println("  an issue \"orange probe …\" assigned to the account, a comment on it,")
+	fmt.Printf("  a label %s (defined, added to the issue, removed), then it closes the issue.\n", tangled.ProbeLabel)
+	if !*yes {
+		fmt.Print("Go ahead? [y/N] ")
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			fmt.Println("nothing done")
+			return
+		}
+	}
+	fmt.Println("probing (a write is read back through Tangled's index, which can take a few seconds)...")
+	steps, err := c.ProbeTangled(pos[0])
+	check(err)
+	failed := false
+	for _, s := range steps {
+		mark := "ok  "
+		if !s.OK {
+			mark, failed = "FAIL", true
+		}
+		seen := ""
+		if s.Seen > 0 {
+			seen = fmt.Sprintf(", seen in the index after %s", s.Seen)
+		}
+		fmt.Printf("%s %-36s %s (%s%s)\n", mark, s.Name, s.Detail, s.Took, seen)
+	}
+	if failed {
+		os.Exit(1)
 	}
 }

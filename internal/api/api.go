@@ -22,6 +22,9 @@
 //	POST /account/login          sign in to it with an app password: {"password"};
 //	                             kept for orange to sign in with (0600, never logged)
 //	DELETE /account              stop acting as it, and delete its key and password
+//	POST /tangled/probe          check orange's reads and writes on a Tangled repo,
+//	                             as its account: {"repo"}; writes an issue, a comment
+//	                             and a label there (it closes the issue)
 //	POST /account/check          can orange push? {"repo"?}: a dry-run push from
 //	                             each repo (or repo)
 //	GET  /runs/{id}              an agent run's transcript (id, or its first 8+
@@ -174,6 +177,20 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 			return
 		}
 		reply(w, http.StatusOK, a)
+	})
+	mux.HandleFunc("POST /tangled/probe", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Repo string `json:"repo"`
+		}
+		if !decode(w, r, &req) {
+			return
+		}
+		steps, err := svc.ProbeTangled(r.Context(), req.Repo)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, steps)
 	})
 	mux.HandleFunc("DELETE /account", func(w http.ResponseWriter, r *http.Request) {
 		a, err := svc.RemoveAccount()

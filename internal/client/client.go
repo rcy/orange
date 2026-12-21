@@ -24,6 +24,7 @@ import (
 	"orange/internal/api"
 	"orange/internal/domain"
 	"orange/internal/service"
+	"orange/internal/tangled"
 )
 
 // ErrNotRunning means no service is listening on the socket.
@@ -158,6 +159,12 @@ func (c *Client) AddAccount(req api.AccountRequest) (service.Account, error) {
 func (c *Client) AccountLogin(password string) (service.Account, error) {
 	var out service.Account
 	return out, c.do("POST", "/account/login", api.LoginRequest{Password: password}, &out)
+}
+
+// ProbeTangled has the service probe a Tangled repo as its account.
+func (c *Client) ProbeTangled(repo string) ([]tangled.ProbeStep, error) {
+	var out []tangled.ProbeStep
+	return out, c.do("POST", "/tangled/probe", map[string]string{"repo": repo}, &out)
 }
 
 // RemoveAccount has the service stop acting as its account and delete its

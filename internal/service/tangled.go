@@ -101,3 +101,15 @@ func (s *Service) ForgetTangled() {
 	s.tg.client = nil
 	s.tg.mu.Unlock()
 }
+
+// ProbeTangled runs tangled.Probe on repo (owner/name) as orange's account:
+// it writes to the repo (an issue, a comment, a label), so ask first.
+func (s *Service) ProbeTangled(ctx context.Context, repo string) ([]tangled.ProbeStep, error) {
+	c, err := s.Tangled(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return tangled.Probe(ctx, c, repo, func(st tangled.ProbeStep) {
+		log.Printf("probe %s: %s: ok=%v %s", repo, st.Name, st.OK, st.Detail)
+	}), nil
+}

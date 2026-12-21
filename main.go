@@ -85,6 +85,9 @@ const usage = `usage: orange <command> [flags]
                      (an app password); account remove; account check tests a push
   prompt plan|implement
                      edit the repo's prompt for a stage in $EDITOR (-show, -default)
+  tangled probe <owner/name>
+                     check, as orange's account, its reads and writes on a
+                     Tangled repo (writes a test issue, comment and label)
   runs N             list item N's agent runs
   run <id>           an agent run's transcript (-f to follow it, -raw, -input)
   events             print the event log (-since N; -f to keep following it;
@@ -133,6 +136,8 @@ func main() {
 		runSet(args)
 	case "account":
 		runAccount(args)
+	case "tangled":
+		runTangled(args)
 	case "prompt":
 		runPrompt(args)
 	case "runs":
