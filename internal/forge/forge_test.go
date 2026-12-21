@@ -290,9 +290,9 @@ func TestComments(t *testing.T) {
 	f := setup(t)
 	issue := f.tw.issue(5, "Add a README", "open", botDID)
 	f.tw.comment(issue, ownerDID, "Keep it short.")
-	f.tw.comment(issue, stranger, "/fire start")
+	f.tw.comment(issue, stranger, "/start")
 	f.tw.comment(issue, botDID, "something orange said")
-	f.tw.comment(issue, friend, "/fire start please go\nand mind the tone")
+	f.tw.comment(issue, friend, "/start please go\nand mind the tone")
 	f.p.Step(context.Background())
 	f.p.Step(context.Background()) // nothing twice
 
@@ -324,7 +324,7 @@ func TestComments(t *testing.T) {
 func TestRefusedFireIsAnsweredOnce(t *testing.T) {
 	f := setup(t)
 	issue := f.tw.issue(5, "Add a README", "open", botDID)
-	bogus := f.tw.comment(issue, ownerDID, "/fire approve")
+	bogus := f.tw.comment(issue, ownerDID, "/approve")
 	f.p.Step(context.Background())
 	f.p.Step(context.Background())
 	replies := f.tw.botReplies()
@@ -332,7 +332,7 @@ func TestRefusedFireIsAnsweredOnce(t *testing.T) {
 		t.Fatalf("%d replies, want 1", len(replies))
 	}
 	text := replies[0]["body"].(map[string]any)["text"].(string)
-	if !strings.Contains(text, "couldn't fire `approve` on #5") || !strings.Contains(text, "`start`, `abandon`") ||
+	if !strings.Contains(text, "couldn't do `/approve` on #5") || !strings.Contains(text, "`/start`, `/abandon`") ||
 		replies[0]["replyTo"].(map[string]any)["uri"] != bogus {
 		t.Errorf("reply = %q to %v", text, replies[0]["replyTo"])
 	}
@@ -341,18 +341,18 @@ func TestRefusedFireIsAnsweredOnce(t *testing.T) {
 		t.Errorf("state %s; handled %v", it.State, f.svc.HasRef(it.ID, bogus))
 	}
 	// A reply already there (orange stopped after replying) isn't repeated.
-	again := f.tw.comment(issue, ownerDID, "/fire")
+	again := f.tw.comment(issue, ownerDID, "/retry")
 	f.tw.mu.Lock()
 	f.tw.n++
 	f.tw.comments = append(f.tw.comments, map[string]any{"uri": "at://x/earlier-reply", "cid": "c", "subject": map[string]any{"uri": issue},
-		"replyTo": map[string]any{"uri": again}, "editor": botDID, "body": map[string]any{"text": "orange needs a signal"}})
+		"replyTo": map[string]any{"uri": again}, "editor": botDID, "body": map[string]any{"text": "orange couldn't do /retry"}})
 	f.tw.mu.Unlock()
 	f.p.Step(context.Background())
 	if n := len(f.tw.botReplies()); n != 2 {
 		t.Errorf("%d replies, want the earlier one only", n)
 	}
 	if !f.svc.HasRef(it.ID, again) {
-		t.Error("the bare /fire wasn't marked handled")
+		t.Error("the refused /retry wasn't marked handled")
 	}
 }
 
@@ -390,19 +390,22 @@ func TestIdleUntilSignedIn(t *testing.T) {
 	}
 }
 
-func TestParseFire(t *testing.T) {
+func TestParseCommand(t *testing.T) {
+	signals := map[string]bool{"approve": true, "revise": true, "retry": true, "start": true}
 	for in, want := range map[string][3]string{
-		"/fire approve":                    {"approve", "", "true"},
-		"  /fire revise shorter please  ":  {"revise", "shorter please", "true"},
-		"/fire retry\nuse main\nnot trunk": {"retry", "use main\nnot trunk", "true"},
-		"/fire":                            {"", "", "true"},
-		"/firestarter":                     {"", "", "false"},
-		"please /fire approve":             {"", "", "false"},
-		"looks good":                       {"", "", "false"},
+		"/approve":                    {"approve", "", "true"},
+		"  /revise shorter please  ":  {"revise", "shorter please", "true"},
+		"/retry\nuse main\nnot trunk": {"retry", "use main\nnot trunk", "true"},
+		"/usr/bin is missing":         {"", "", "false"},
+		"/approved!":                  {"", "", "false"},
+		"/fire approve":               {"", "", "false"},
+		"please /approve":             {"", "", "false"},
+		"looks good":                  {"", "", "false"},
+		"/":                           {"", "", "false"},
 	} {
-		s, n, ok := ParseFire(in)
+		s, n, ok := ParseCommand(in, func(w string) bool { return signals[w] })
 		if s != want[0] || n != want[1] || strconv.FormatBool(ok) != want[2] {
-			t.Errorf("ParseFire(%q) = %q, %q, %v; want %v", in, s, n, ok, want)
+			t.Errorf("ParseCommand(%q) = %q, %q, %v; want %v", in, s, n, ok, want)
 		}
 	}
 }
@@ -434,7 +437,7 @@ func TestLabelsFollowTheState(t *testing.T) {
 	if n != len(f.svc.Workflow().States) || name != "orange:code-review" {
 		t.Errorf("%d labels defined; orange-code-review is %q", n, name)
 	}
-	f.tw.comment(issue, ownerDID, "/fire start")
+	f.tw.comment(issue, ownerDID, "/start")
 	f.p.Step(context.Background())
 	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"bug", "orange-plan"}) {
 		t.Errorf("labels after start = %v", got)
@@ -445,7 +448,7 @@ func TestPostsOnce(t *testing.T) {
 	f := setup(t)
 	issue := f.tw.issue(5, "Add a README", "open", botDID)
 	f.tw.comment(issue, ownerDID, "Mind the tone.")
-	f.tw.comment(issue, ownerDID, "/fire start")
+	f.tw.comment(issue, ownerDID, "/start")
 	f.p.Step(context.Background())
 	// The engine plans it.
 	f.svc.Fire(repoName, 5, "start", engineActor, "plan", nil)
@@ -458,7 +461,7 @@ func TestPostsOnce(t *testing.T) {
 		t.Fatalf("posts = %q", posts)
 	}
 	all := strings.Join(posts, "\n---\n")
-	for _, want := range []string{"orange is planning this.", "Add README.md.", "`/fire approve`", "<!-- orange:"} {
+	for _, want := range []string{"orange is planning this.", "Add README.md.", "`/approve`", "<!-- orange:"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("posts lack %q:\n%s", want, all)
 		}

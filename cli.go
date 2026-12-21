@@ -74,7 +74,7 @@ func runServe(args []string) {
 	noEngine := fs.Bool("no-engine", false, "serve the API only; run no agents (for debugging)")
 	claude := fs.String("claude", "claude", "the claude binary")
 	tangledEvery := fs.Duration("tangled-interval", 15*time.Second, "how often to read Tangled for issues and comments")
-	noTangled := fs.Bool("no-tangled", false, "don't read Tangled (issues, comments, /fire)")
+	noTangled := fs.Bool("no-tangled", false, "don't read Tangled (issues, comments, /commands)")
 	parse(fs, args)
 	h := home()
 	svc, err := service.Open(h)

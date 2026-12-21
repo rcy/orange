@@ -39,7 +39,7 @@ type Transitioned struct {
 	From   string `json:"from"`
 	To     string `json:"to"`
 	Actor  Actor  `json:"actor"`
-	Ref    string `json:"ref,omitempty"` // what fired it, if outside orange (a /fire comment's at-uri)
+	Ref    string `json:"ref,omitempty"` // what fired it, if outside orange (a command comment's at-uri)
 }
 
 // BranchPushed: the item's branch was pushed to the repo's remote, at
@@ -61,7 +61,7 @@ type SectionAppended struct {
 }
 
 // RefHandled: something from outside orange (a comment) was dealt with
-// without changing the item (a refused /fire, answered with a reply).
+// without changing the item (a refused command, answered with a reply).
 type RefHandled struct {
 	Ref   string `json:"ref"`
 	Actor Actor  `json:"actor"`

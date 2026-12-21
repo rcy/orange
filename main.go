@@ -52,7 +52,7 @@
 //	internal/gitutil     git: clones, worktrees, sync, push, merge detection
 //	internal/transcript  agent messages as readable lines
 //	internal/tangled     Tangled: reads through its index, writes as orange's account
-//	internal/forge       taking work in from Tangled: issues, comments, /fire
+//	internal/forge       taking work in from Tangled: issues, comments, /commands
 //	internal/api         the HTTP API on the service's unix socket
 //	internal/client      the API client the CLI uses
 package main

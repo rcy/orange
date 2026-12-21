@@ -107,6 +107,16 @@ func abandonEdges(w Workflow) []Transition {
 	return out
 }
 
+// IsSignal reports whether name is a signal of some transition.
+func (w Workflow) IsSignal(name string) bool {
+	for _, t := range w.Transitions {
+		if t.Signal == name {
+			return true
+		}
+	}
+	return false
+}
+
 // IsFinal reports whether no signal leaves state: an item in it is
 // finished (done or abandoned).
 func (w Workflow) IsFinal(state string) bool { return len(w.Signals(state)) == 0 }

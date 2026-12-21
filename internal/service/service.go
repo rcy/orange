@@ -332,7 +332,7 @@ func (s *Service) Fire(repo string, n int, signal string, by domain.Actor, expec
 	return s.FireRef(repo, n, signal, by, expect, note, "")
 }
 
-// FireRef is Fire for a signal from outside orange (a /fire comment),
+// FireRef is Fire for a signal from outside orange (a command comment),
 // taken in once: firing ref again is refused (ErrExists).
 func (s *Service) FireRef(repo string, n int, signal string, by domain.Actor, expect string, note *domain.Section, ref string) (Item, error) {
 	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {

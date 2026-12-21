@@ -2,8 +2,9 @@
 // work and signals in from them. For now that is Tangled: on each repo
 // registered as owner/name on Tangled, an issue assigned to orange's
 // account becomes an item (numbered like the issue), comments from the
-// repo's owner and collaborators become notes on it, `/fire <signal>
-// [text]` moves it, and closing the issue or unassigning orange abandons
+// repo's owner and collaborators become notes on it, a command
+// (`/<signal> [text]`: /start, /approve, /revise <feedback>, /retry
+// <answers>, /abandon) moves it, and closing the issue or unassigning orange abandons
 // it. The other way, the issue shows the item (show.go): an orange:<state>
 // label, orange's plan, questions and work as comments, and the issue
 // completed or closed when the item is finished.
@@ -12,7 +13,7 @@
 // at-uri) as a ref, and an item refuses a ref it has seen, so polling the
 // same issues and comments again, or restarting halfway, never applies
 // anything twice. The one thing written back here, a reply to a refused
-// /fire, is checked for before it's written, so it isn't written twice
+// command, is checked for before it's written, so it isn't written twice
 // either.
 package forge
 
@@ -265,7 +266,8 @@ func (p *Poller) abandon(ctx context.Context, c *tangled.Client, r service.Repo,
 }
 
 // comments takes in an issue's new comments from allowed people, oldest
-// first: `/fire` comments fire their signal, the rest become notes.
+// first: commands (`/approve`, `/revise <feedback>`, ...) fire their
+// signal, the rest become notes.
 func (p *Poller) comments(ctx context.Context, c *tangled.Client, r service.Repo, tr tangled.Repo, allowed map[string]bool, it service.Item, t tangled.TicketView) error {
 	cs, err := c.Comments(ctx, t.URI)
 	if err != nil {
@@ -277,8 +279,8 @@ func (p *Poller) comments(ctx context.Context, c *tangled.Client, r service.Repo
 		}
 		by := p.person(ctx, c, cm.Editor)
 		text := strings.TrimSpace(cm.Body.Text)
-		signal, note, isFire := ParseFire(text)
-		if !isFire {
+		signal, note, isCommand := ParseCommand(text, p.svc.Workflow().IsSignal)
+		if !isCommand {
 			_, err := p.svc.AppendSectionRef(r.Name, it.Number, domain.Section{Kind: "comment", Heading: "Comment from @" + by.ID, Body: text}, by, cm.URI)
 			if err != nil && !errors.Is(err, domain.ErrExists) {
 				p.Log.Printf("%s#%d: taking in a comment: %v", r.Name, it.Number, err)
@@ -293,7 +295,7 @@ func (p *Poller) comments(ctx context.Context, c *tangled.Client, r service.Repo
 		switch {
 		case err == nil:
 			last := fired.History[len(fired.History)-1]
-			p.Log.Printf("%s#%d: %s fired %s on Tangled: %s → %s", r.Name, it.Number, by.ID, signal, last.From, last.To)
+			p.Log.Printf("%s#%d: %s sent /%s on Tangled: %s → %s", r.Name, it.Number, by.ID, signal, last.From, last.To)
 			it = fired
 		case errors.Is(err, domain.ErrExists):
 		default:
@@ -303,16 +305,13 @@ func (p *Poller) comments(ctx context.Context, c *tangled.Client, r service.Repo
 	return nil
 }
 
-// refuse answers a /fire orange can't do, once, and marks the comment
+// refuse answers a command orange can't do, once, and marks the comment
 // handled.
 func (p *Poller) refuse(ctx context.Context, c *tangled.Client, r service.Repo, tr tangled.Repo, it service.Item, t tangled.TicketView, cm tangled.CommentView, signal string, why error) {
 	cur, _ := p.svc.Item(r.Name, it.Number)
-	msg := fmt.Sprintf("orange couldn't fire `%s` on #%d: %v.", signal, it.Number, why)
-	if signal == "" {
-		msg = fmt.Sprintf("orange needs a signal after `/fire` (on #%d).", it.Number)
-	}
+	msg := fmt.Sprintf("orange couldn't do `/%s` on #%d: %v.", signal, it.Number, why)
 	if len(cur.Signals) > 0 {
-		msg += fmt.Sprintf(" In `%s` you can fire: %s.", cur.State, "`"+strings.Join(cur.Signals, "`, `")+"`")
+		msg += fmt.Sprintf(" In `%s` you can use: %s.", cur.State, "`/"+strings.Join(cur.Signals, "`, `/")+"`")
 	}
 	replied, err := c.Replied(ctx, t.URI, cm.URI)
 	if err != nil {
@@ -321,7 +320,7 @@ func (p *Poller) refuse(ctx context.Context, c *tangled.Client, r service.Repo, 
 	}
 	if !replied {
 		if _, err := c.Comment(ctx, tr, t.Ref(), &tangled.StrongRef{URI: cm.URI, CID: cm.CID}, msg); err != nil {
-			p.Log.Printf("%s#%d: replying to a refused /fire: %v", r.Name, it.Number, err)
+			p.Log.Printf("%s#%d: replying to a refused /%s: %v", r.Name, it.Number, signal, err)
 			return // try again next poll
 		}
 	}
@@ -329,7 +328,7 @@ func (p *Poller) refuse(ctx context.Context, c *tangled.Client, r service.Repo, 
 	if _, err := p.svc.MarkHandled(r.Name, it.Number, cm.URI, bot); err != nil && !errors.Is(err, domain.ErrExists) {
 		p.Log.Printf("%s#%d: %v", r.Name, it.Number, err)
 	}
-	p.Log.Printf("%s#%d: refused /fire %s: %v", r.Name, it.Number, signal, why)
+	p.Log.Printf("%s#%d: refused /%s: %v", r.Name, it.Number, signal, why)
 }
 
 // person is a Tangled user as an actor.
@@ -337,23 +336,23 @@ func (p *Poller) person(ctx context.Context, c *tangled.Client, did string) doma
 	return domain.Actor{Kind: domain.KindHuman, ID: c.Handle(ctx, did), Source: "tangled"}
 }
 
-// ParseFire reads a `/fire <signal> [text]` comment: the signal, and the
-// note (the rest of the first line, then any lines after it). isFire is
-// false for any other comment.
-func ParseFire(text string) (signal, note string, isFire bool) {
+// ParseCommand reads a command comment: one whose first line starts with
+// /<signal> (isSignal says which words are signals: /approve, /revise,
+// /retry, ...). It returns the signal, and the note: the rest of the first
+// line, then any lines after it. A comment starting with any other /word
+// (a path, say) isn't a command.
+func ParseCommand(text string, isSignal func(string) bool) (signal, note string, ok bool) {
 	first, rest, _ := strings.Cut(strings.TrimSpace(text), "\n")
 	fields := strings.Fields(first)
-	if len(fields) == 0 || fields[0] != "/fire" {
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") || !isSignal(fields[0][1:]) {
 		return "", "", false
 	}
-	if len(fields) > 1 {
-		signal = fields[1]
-	}
-	note = strings.TrimSpace(strings.TrimSpace(strings.Join(fields[min(2, len(fields)):], " ")) + "\n" + strings.TrimSpace(rest))
+	signal = fields[0][1:]
+	note = strings.TrimSpace(strings.Join(fields[1:], " ") + "\n" + strings.TrimSpace(rest))
 	return signal, note, true
 }
 
-// noteKind is what a /fire note is: feedback with revise, answers with
+// noteKind is what a command's note is: feedback with revise, answers with
 // retry, else a note.
 func noteKind(signal string) string {
 	switch signal {
