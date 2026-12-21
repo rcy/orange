@@ -131,7 +131,116 @@ func runInit(args []string) {
 	if res.Repo.Test != "" {
 		fmt.Printf("  test:    %s\n", res.Repo.Test)
 	} else {
-		fmt.Printf("  test:    none yet; items will need a test command before they're built\n")
+		fmt.Printf("  test:    none yet; set one with: orange set -repo %s test \"<command>\"\n", res.Repo.Name)
+	}
+	if res.Clone.Account != "" {
+		fmt.Printf("  acts as: %s (its key only; commits are by it)\n", res.Clone.Account)
+	} else {
+		fmt.Printf("  acts as: no account; git uses your own credentials (orange account add <handle> to give orange its own)\n")
+	}
+	if res.Clone.PushError == "" {
+		fmt.Printf("  push:    ok (a dry-run push was accepted)\n")
+	} else {
+		fmt.Printf("  push:    REFUSED; orange can't push its work until this is fixed:\n%s\n", indentText(res.Clone.PushError, "           "))
+		if res.Clone.Account != "" {
+			fmt.Printf("           publish %s's key on it (orange accounts shows it), then: orange account check %s\n", res.Clone.Account, res.Clone.Account)
+		}
+	}
+}
+
+func indentText(s, prefix string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i, l := range lines {
+		lines[i] = prefix + l
+	}
+	return strings.Join(lines, "\n")
+}
+
+// runAccounts lists the accounts orange acts as.
+func runAccounts(args []string) {
+	fs := flag.NewFlagSet("orange accounts", flag.ExitOnError)
+	parse(fs, args)
+	accts, err := client.New(home()).Accounts()
+	check(err)
+	if len(accts) == 0 {
+		fmt.Println("no accounts; orange uses your own git credentials. Give it one with: orange account add <handle>")
+		return
+	}
+	for _, a := range accts {
+		fmt.Printf("%s (%s)\n  key:     %s\n  public:  %s\n  commits: %s <%s>\n  repos:   %s\n",
+			a.Handle, a.Forge, a.Fingerprint, a.PublicKey, a.Name, a.Email, strings.Join(a.Repos, ", "))
+	}
+}
+
+// runAccount is `orange account add|check|set`.
+func runAccount(args []string) {
+	usage := "usage:\n  orange account add <handle> [-forge tangled] [-name orange] [-email orange@<handle>]\n  orange account check <handle> [-repo r]\n  orange account set <handle> name|email <value>"
+	if len(args) == 0 {
+		fatalf("%s", usage)
+	}
+	c := client.New(home())
+	switch args[0] {
+	case "add":
+		fs := flag.NewFlagSet("orange account add", flag.ExitOnError)
+		forge := fs.String("forge", "tangled", "the forge the account is on")
+		name := fs.String("name", "", "the name its commits are authored as (default orange)")
+		email := fs.String("email", "", "the email its commits are authored as (default orange@<handle>)")
+		pos := parse(fs, args[1:])
+		if len(pos) != 1 {
+			fatalf("%s", usage)
+		}
+		a, err := c.AddAccount(api.AccountRequest{Handle: pos[0], Forge: *forge, Name: *name, Email: *email})
+		check(err)
+		fmt.Printf("orange will act as %s on %s, with a new SSH key:\n\n  %s\n\n", a.Handle, a.Forge, a.PublicKey)
+		fmt.Printf("  key file:    %s (stays on this machine)\n  fingerprint: %s\n  commits by:  %s <%s>\n\n", a.KeyFile, a.Fingerprint, a.Name, a.Email)
+		if a.Forge == "tangled" {
+			fmt.Printf("Publish the key on the account: sign in to tangled.org as %s, open Settings → Keys, and add the key above.\n", a.Handle)
+		} else {
+			fmt.Printf("Publish the key above on the %s account %s.\n", a.Forge, a.Handle)
+		}
+		fmt.Printf("Then check that the forge accepts it: orange account check %s\n", a.Handle)
+		repos, err := c.Repos()
+		check(err)
+		for _, r := range repos {
+			if r.Forge == a.Forge && r.Account == "" {
+				fmt.Printf("%s was registered before this account; to have orange act as %s there: orange set -repo %s account %s\n", r.Name, a.Handle, r.Name, a.Handle)
+			}
+		}
+	case "check":
+		fs := flag.NewFlagSet("orange account check", flag.ExitOnError)
+		repo := fs.String("repo", "", "check this repo only")
+		pos := parse(fs, args[1:])
+		if len(pos) != 1 {
+			fatalf("%s", usage)
+		}
+		checks, err := c.CheckPush(pos[0], *repo)
+		check(err)
+		if len(checks) == 0 {
+			fmt.Printf("no repos use %s yet (orange set -repo <repo> account %s)\n", pos[0], pos[0])
+			return
+		}
+		failed := false
+		for _, ch := range checks {
+			if ch.OK {
+				fmt.Printf("%s: ok, orange can push as %s\n", ch.Repo, pos[0])
+				continue
+			}
+			failed = true
+			fmt.Printf("%s: REFUSED\n%s\n", ch.Repo, indentText(ch.Error, "  "))
+		}
+		if failed {
+			os.Exit(1)
+		}
+	case "set":
+		pos := parse(flag.NewFlagSet("orange account set", flag.ExitOnError), args[1:])
+		if len(pos) != 3 {
+			fatalf("%s", usage)
+		}
+		a, err := c.SetAccountField(pos[0], pos[1], pos[2])
+		check(err)
+		fmt.Printf("%s: commits are by %s <%s>\n", a.Handle, a.Name, a.Email)
+	default:
+		fatalf("%s", usage)
 	}
 }
 
@@ -586,7 +695,7 @@ func runSet(args []string) {
 		check(err)
 		fmt.Printf("%s#%d: %s = %q\n", it.Repo, it.Number, pos[1], pos[2])
 	default:
-		fatalf("usage: orange set [-repo r] [N] key value\n  repo keys: base, test\n  item keys: title, test, base (an empty test or base uses the repo's)")
+		fatalf("usage: orange set [-repo r] [N] key value\n  repo keys: base, test, account\n  item keys: title, test, base (an empty test or base uses the repo's)")
 	}
 }
 

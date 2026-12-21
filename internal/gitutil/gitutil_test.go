@@ -54,13 +54,13 @@ func TestRemoteHead(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	if got, err := RemoteHead("file://" + bare); err != nil || got != "trunk" {
+	if got, err := RemoteHead("file://"+bare, ""); err != nil || got != "trunk" {
 		t.Errorf("RemoteHead = %q, %v; want trunk", got, err)
 	}
-	if _, err := RemoteHead("file://" + filepath.Join(dir, "empty.git")); err == nil {
+	if _, err := RemoteHead("file://"+filepath.Join(dir, "empty.git"), ""); err == nil {
 		t.Error("empty remote: want an error")
 	}
-	if _, err := RemoteHead("file://" + filepath.Join(dir, "missing.git")); err == nil {
+	if _, err := RemoteHead("file://"+filepath.Join(dir, "missing.git"), ""); err == nil {
 		t.Error("missing remote: want an error")
 	}
 }

@@ -65,13 +65,13 @@ func (e *Engine) code(it service.Item, repo service.Repo) {
 	}
 	if _, statErr := gitutil.Run(wt, "rev-parse", "HEAD"); statErr == nil {
 		// Keep the worktree clean for the next run, and the work visible.
-		if sha, wipErr := gitutil.WipCommit(wt, it.Slug); wipErr != nil {
+		if sha, wipErr := gitutil.WipCommit(wt, "wip: "+it.Slug+"\n\n"+trailers(it, rn)); wipErr != nil {
 			body += fmt.Sprintf("\n\nCould not commit the work in progress: %v", wipErr)
 		} else if sha != "" {
 			body += fmt.Sprintf("\n\nThe work in progress was committed on the branch as `%s` (`wip: %s`).", sha, it.Slug)
 		}
 		if pushed, pushErr := e.push(it, repo, wt, branch); pushErr != nil {
-			body += fmt.Sprintf("\n\nCould not push the branch: %v", pushErr)
+			body += fmt.Sprintf("\n\nCould not push the branch: %v\n\n%s", pushErr, pushHint(repo))
 		} else {
 			body += fmt.Sprintf("\n\nBranch `%s` is pushed (at `%s`) for you to look at.", branch, shortSHA(pushed))
 		}
@@ -96,7 +96,7 @@ func (e *Engine) runImplementer(it service.Item, repo service.Repo, wt, branch, 
 	}
 	// Leftover uncommitted work (a crash, or hand edits) would stop the
 	// base merging in.
-	if _, err := gitutil.WipCommit(wt, it.Slug); err != nil {
+	if _, err := gitutil.WipCommit(wt, "wip: "+it.Slug+"\n\n"+trailers(it, nil)); err != nil {
 		return "", nil, fmt.Errorf("committing leftover changes in the worktree: %w", err)
 	}
 	// Bring the branch up to date with the base before the agent starts. A
@@ -191,13 +191,13 @@ func (e *Engine) runImplementer(it service.Item, repo service.Repo, wt, branch, 
 		msg = it.Title
 	}
 	if files != "" {
-		if _, err := gitutil.Run(wt, "commit", "-q", "-m", msg); err != nil {
+		if _, err := gitutil.Run(wt, "commit", "-q", "-m", msg+"\n\n"+trailers(it, rn)); err != nil {
 			return fail("failed", err)
 		}
 	}
 	head, err := e.push(it, repo, wt, branch)
 	if err != nil {
-		return fail("failed", fmt.Errorf("pushing %s: %w", branch, err))
+		return fail("failed", &blocked{"Push refused", fmt.Sprintf("The work is done and committed, but pushing `%s` failed:\n\n```text\n%v\n```\n\n%s", branch, err, pushHint(repo))})
 	}
 	rn.finish("done", msg, ev, nil)
 
@@ -227,4 +227,41 @@ func (e *Engine) push(it service.Item, repo service.Repo, wt, branch string) (st
 		return head, err
 	}
 	return head, nil
+}
+
+// trailers say what made a commit: the item, the agent run (if any), and
+// who asked for the work (the person who approved the plan, or else who
+// created the item). Git keeps them as the message's last paragraph.
+func trailers(it service.Item, rn *run) string {
+	lines := []string{fmt.Sprintf("Orange-Item: %s#%d", it.Repo, it.Number)}
+	if rn != nil {
+		lines = append(lines, "Orange-Run: "+short(rn.id.String()))
+	}
+	if who := requestedBy(it); who != "" {
+		lines = append(lines, "Requested-by: "+who)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// requestedBy is the person who last approved the item's plan, or else who
+// created it.
+func requestedBy(it service.Item) string {
+	for i := len(it.History) - 1; i >= 0; i-- {
+		c := it.History[i]
+		if c.Signal == "approve" && c.To == "code" && c.Actor.Kind == domain.KindHuman && c.Actor.ID != "" {
+			return c.Actor.ID
+		}
+	}
+	if it.CreatedBy.Kind == domain.KindHuman {
+		return it.CreatedBy.ID
+	}
+	return ""
+}
+
+// pushHint says who orange pushed as, and how to fix a refused push.
+func pushHint(repo service.Repo) string {
+	if repo.Account == "" {
+		return fmt.Sprintf("orange has no account for %s, so git pushed with whatever your SSH agent offered. Add one (`orange account add <handle>`), publish its key on the forge, then `orange set -repo %s account <handle>` and `orange account check <handle>`.", repo.Name, repo.Name)
+	}
+	return fmt.Sprintf("orange pushed as %s, offering only that account's key. Check that its public key is published on the account (`orange accounts` shows it), then `orange account check %s`.", repo.Account, repo.Account)
 }

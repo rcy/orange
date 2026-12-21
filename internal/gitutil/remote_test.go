@@ -46,7 +46,7 @@ func newWorld(t *testing.T) world {
 	sh(t, w.mine, "add", "-A")
 	sh(t, w.mine, "commit", "-q", "-m", "first")
 	sh(t, w.mine, "push", "-q", "origin", "main")
-	if err := Clone("file://"+w.remote, "main", w.clone); err != nil {
+	if err := Clone("file://"+w.remote, "main", w.clone, ""); err != nil {
 		t.Fatal(err)
 	}
 	return w
@@ -235,5 +235,55 @@ func TestCleanup(t *testing.T) {
 	notes = strings.Join(Cleanup(w.clone, wt, "orange/1-x", head), "\n")
 	if !strings.Contains(notes, "already gone") {
 		t.Errorf("notes:\n%s", notes)
+	}
+}
+
+// TestSSHCommand: git connects with exactly the account's key, through the
+// command SSHCommand builds (here a stand-in ssh that records its args).
+func TestSSHCommand(t *testing.T) {
+	dir := t.TempDir()
+	key := filepath.Join(dir, "my key")
+	fake := filepath.Join(dir, "ssh")
+	write(t, fake, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+dir+"/args\"\necho 'permission denied' >&2\nexit 1\n")
+	os.Chmod(fake, 0o755)
+	cmd := strings.Replace(SSHCommand(key), "ssh ", fake+" ", 1)
+	if _, err := RemoteHead("git@example.org:me/app", cmd); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("RemoteHead through the fake ssh: %v", err)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	for _, want := range []string{"-i\n" + key + "\n", "IdentitiesOnly=yes", "IdentityAgent=none", "git@example.org"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("ssh args lack %q:\n%s", want, args)
+		}
+	}
+	if err := Clone("git@example.org:me/app", "main", filepath.Join(dir, "clone"), cmd); err == nil {
+		t.Error("Clone through the refusing ssh: want an error")
+	}
+}
+
+func TestPushCheckAndConfig(t *testing.T) {
+	w := newWorld(t)
+	if err := PushCheck(w.clone); err != nil {
+		t.Errorf("push check on a writable remote: %v", err)
+	}
+	if out, _ := exec.Command("git", "--git-dir", w.remote, "branch", "--list", "orange/push-check").Output(); len(out) != 0 {
+		t.Error("the push check pushed a branch")
+	}
+	sh(t, w.clone, "remote", "set-url", "origin", "file://"+filepath.Join(w.dir, "missing.git"))
+	if err := PushCheck(w.clone); err == nil {
+		t.Error("push check on a missing remote: want an error")
+	}
+
+	if err := SetConfig(w.clone, "core.sshCommand", "ssh -i k"); err != nil {
+		t.Fatal(err)
+	}
+	if got := sh(t, w.clone, "config", "core.sshCommand"); got != "ssh -i k" {
+		t.Errorf("config = %q", got)
+	}
+	if err := UnsetConfig(w.clone, "core.sshCommand"); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnsetConfig(w.clone, "core.sshCommand"); err != nil {
+		t.Errorf("unsetting what isn't set: %v", err)
 	}
 }

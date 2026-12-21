@@ -147,3 +147,12 @@ func Cleanup(clone, wt, branch, head string) []string {
 	}
 	return notes
 }
+
+// PushCheck checks that the clone may push to origin, without pushing
+// anything: a dry-run push of HEAD to a throwaway branch, which still
+// connects to the remote's receive side, where a forge checks who is
+// pushing. It returns the remote's refusal, if any.
+func PushCheck(clone string) error {
+	_, err := git(clone, "push", "--dry-run", "--quiet", "origin", "HEAD:refs/heads/orange/push-check")
+	return err
+}

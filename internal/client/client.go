@@ -141,7 +141,32 @@ func (c *Client) CreateItem(repo, title, body string, by domain.Actor) (service.
 	return out, c.do("POST", "/items", api.CreateItemRequest{Repo: repo, Title: title, Body: body, Actor: &by}, &out)
 }
 
-// SetRepoField sets a repo's field (base, test).
+// Accounts returns the accounts orange acts as.
+func (c *Client) Accounts() ([]service.Account, error) {
+	var out []service.Account
+	return out, c.do("GET", "/accounts", nil, &out)
+}
+
+// AddAccount has the service make a key and record an account.
+func (c *Client) AddAccount(req api.AccountRequest) (service.Account, error) {
+	var out service.Account
+	return out, c.do("POST", "/accounts", req, &out)
+}
+
+// SetAccountField sets an account's commit name or email.
+func (c *Client) SetAccountField(handle, key, value string) (service.Account, error) {
+	var out service.Account
+	return out, c.do("POST", "/accounts/set", api.AccountSetRequest{Handle: handle, Key: key, Value: value}, &out)
+}
+
+// CheckPush has the service check whether it may push, as handle (or for
+// repo).
+func (c *Client) CheckPush(handle, repo string) ([]service.PushCheck, error) {
+	var out []service.PushCheck
+	return out, c.do("POST", "/accounts/check", api.AccountCheckRequest{Handle: handle, Repo: repo}, &out)
+}
+
+// SetRepoField sets a repo's field (base, test, account).
 func (c *Client) SetRepoField(repo, key, value string) (service.Repo, error) {
 	var out service.Repo
 	return out, c.do("POST", "/set", api.SetRequest{Repo: repo, Key: key, Value: value}, &out)

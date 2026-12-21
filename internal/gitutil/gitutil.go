@@ -29,9 +29,9 @@ func Run(dir string, args ...string) (string, error) {
 	return strings.TrimRight(string(out), "\n"), nil
 }
 
-// WipCommit commits any uncommitted changes in the worktree as "wip: <slug>"
-// and returns the short sha, or "" if there was nothing to commit.
-func WipCommit(wt, slug string) (string, error) {
+// WipCommit commits any uncommitted changes in the worktree with message
+// msg and returns the short sha, or "" if there was nothing to commit.
+func WipCommit(wt, msg string) (string, error) {
 	dirty, err := Run(wt, "status", "--porcelain")
 	if err != nil || dirty == "" {
 		return "", err
@@ -39,7 +39,7 @@ func WipCommit(wt, slug string) (string, error) {
 	if _, err := Run(wt, "add", "-A"); err != nil {
 		return "", err
 	}
-	if _, err := Run(wt, "commit", "-q", "-m", "wip: "+slug); err != nil {
+	if _, err := Run(wt, "commit", "-q", "-m", msg); err != nil {
 		return "", err
 	}
 	return Run(wt, "rev-parse", "--short", "HEAD")
@@ -120,9 +120,10 @@ func resolve(path string) string {
 // RemoteHead returns the branch a remote's HEAD points at (its default
 // branch), asking the remote with `git ls-remote --symref`. It fails if the
 // remote can't be read, so it also checks that url is reachable. An empty
-// remote has no HEAD branch.
-func RemoteHead(url string) (string, error) {
-	cmd := exec.Command("git", "ls-remote", "--symref", url, "HEAD")
+// remote has no HEAD branch. sshCommand, if set, is the ssh git uses (to
+// offer one account's key only).
+func RemoteHead(url, sshCommand string) (string, error) {
+	cmd := exec.Command("git", append(sshConfig(sshCommand), "ls-remote", "--symref", url, "HEAD")...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.Output()
 	if err != nil {
@@ -144,13 +145,46 @@ func RemoteHead(url string) (string, error) {
 }
 
 // Clone clones url into dir (which must not exist, or be empty), checking
-// out branch. It never prompts for credentials; a remote that needs them
-// must get them from ssh-agent or a credential helper.
-func Clone(url, branch, dir string) error {
-	cmd := exec.Command("git", "clone", "--quiet", "--branch", branch, url, dir)
+// out branch. It never prompts for credentials: a remote that needs them
+// gets them from sshCommand (an account's key), else from ssh-agent or a
+// credential helper. sshCommand is used for the clone only; SetConfig puts
+// it in the clone's config for what follows.
+func Clone(url, branch, dir, sshCommand string) error {
+	cmd := exec.Command("git", append(sshConfig(sshCommand), "clone", "--quiet", "--branch", branch, url, dir)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clone %s: %w: %s", url, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// sshConfig is the -c option that makes one git command use sshCommand.
+func sshConfig(sshCommand string) []string {
+	if sshCommand == "" {
+		return nil
+	}
+	return []string{"-c", "core.sshCommand=" + sshCommand}
+}
+
+// SSHCommand is the ssh git should use to offer only the key in keyFile:
+// not the agent's keys, not ~/.ssh's defaults. A forge that maps keys to
+// accounts (Tangled's knot) then sees exactly that account.
+func SSHCommand(keyFile string) string {
+	return "ssh -i '" + strings.ReplaceAll(keyFile, "'", `'\''`) + "' -o IdentitiesOnly=yes -o IdentityAgent=none"
+}
+
+// SetConfig sets key to value in the repo at dir (its .git/config, which
+// its worktrees share).
+func SetConfig(dir, key, value string) error {
+	_, err := Run(dir, "config", "--local", key, value)
+	return err
+}
+
+// UnsetConfig removes key from the repo at dir's config, if it is set.
+func UnsetConfig(dir, key string) error {
+	if _, err := Run(dir, "config", "--local", "--get", key); err != nil {
+		return nil // not set
+	}
+	_, err := Run(dir, "config", "--local", "--unset-all", key)
+	return err
 }

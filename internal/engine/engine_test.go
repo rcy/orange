@@ -339,3 +339,32 @@ func TestStopMidRun(t *testing.T) {
 		t.Errorf("after recovery: %s, %+v, runs %+v", it.State, lastSection(it), it.Runs)
 	}
 }
+
+// TestCommitIdentity: with an account on the repo, the work is committed
+// as the account, with trailers naming the item, the run and who asked.
+func TestCommitIdentity(t *testing.T) {
+	w := newWorld(t)
+	if _, err := w.svc.AddAccount("orange.example", "git", "orange", "bot@example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.SetRepoField("app", "account", "orange.example"); err != nil {
+		t.Fatal(err)
+	}
+	// The world sets GIT_AUTHOR_* for its own commits; they'd override the
+	// clone's config, which is what's under test. (t.Setenv restores them.)
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
+		os.Unsetenv(k)
+	}
+	it := w.coded(t, "Add b")
+	got := git(t, "", "--git-dir", w.remote, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%B", it.Branch.HeadSHA)
+	parts := strings.SplitN(got, "|", 3)
+	if parts[0] != "orange <bot@example.org>" || parts[1] != "orange <bot@example.org>" {
+		t.Errorf("author|committer = %s|%s", parts[0], parts[1])
+	}
+	run := it.Runs[len(it.Runs)-1].ID.String()[:8]
+	for _, want := range []string{"Add b.txt\n\n", "Orange-Item: app#1", "Orange-Run: " + run, "Requested-by: rcy"} {
+		if !strings.Contains(parts[2], want) {
+			t.Errorf("message lacks %q:\n%s", want, parts[2])
+		}
+	}
+}

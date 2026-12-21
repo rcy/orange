@@ -16,6 +16,12 @@
 //	                             the repo's (base, test)
 //	POST /prompt                 set a repo's prompt: {"repo", "stage", "text"} (empty
 //	                             text: back to the default)
+//	GET  /accounts               the accounts orange acts as on forges
+//	POST /accounts               add one, with a new SSH key: {"handle", "forge"?,
+//	                             "name"?, "email"?}; replies with its public key
+//	POST /accounts/set           {"handle", "key", "value"}: its commit name or email
+//	POST /accounts/check         can orange push? {"handle", "repo"?}: a dry-run
+//	                             push from each repo using the account (or repo)
 //	GET  /runs/{id}              an agent run's transcript (id, or its first 8+
 //	                             characters): service.Transcript
 //	GET  /events?since=N&follow=0&output=1
@@ -107,6 +113,27 @@ type PromptRequest struct {
 	Text  string `json:"text"`
 }
 
+// AccountRequest is the body of POST /accounts.
+type AccountRequest struct {
+	Handle string `json:"handle"`
+	Forge  string `json:"forge,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Email  string `json:"email,omitempty"`
+}
+
+// AccountSetRequest is the body of POST /accounts/set.
+type AccountSetRequest struct {
+	Handle string `json:"handle"`
+	Key    string `json:"key"`
+	Value  string `json:"value"`
+}
+
+// AccountCheckRequest is the body of POST /accounts/check.
+type AccountCheckRequest struct {
+	Handle string `json:"handle"`
+	Repo   string `json:"repo,omitempty"`
+}
+
 // Error is the body of every error response.
 type Error struct {
 	Error string `json:"error"`
@@ -118,6 +145,45 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		streamEvents(w, r, svc, stop)
+	})
+	mux.HandleFunc("GET /accounts", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusOK, svc.Accounts())
+	})
+	mux.HandleFunc("POST /accounts", func(w http.ResponseWriter, r *http.Request) {
+		var req AccountRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		a, err := svc.AddAccount(req.Handle, req.Forge, req.Name, req.Email)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusCreated, a)
+	})
+	mux.HandleFunc("POST /accounts/set", func(w http.ResponseWriter, r *http.Request) {
+		var req AccountSetRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		a, err := svc.SetAccountField(req.Handle, req.Key, req.Value)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, a)
+	})
+	mux.HandleFunc("POST /accounts/check", func(w http.ResponseWriter, r *http.Request) {
+		var req AccountCheckRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		checks, err := svc.CheckPush(req.Handle, req.Repo)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, checks)
 	})
 	mux.HandleFunc("POST /set", func(w http.ResponseWriter, r *http.Request) {
 		var req SetRequest

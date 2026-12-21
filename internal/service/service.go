@@ -9,6 +9,8 @@
 //	orange.lock   held (flock) while a service has the home open
 //	orange.db     the evoke event store (SQLite), the only source of truth
 //	repos/<repo>  the service's own clone of each registered repo
+//	keys/<handle> the SSH key of each account orange acts as (0700; the
+//	              private key never goes in the log)
 //
 // Only one process may open a home: Open fails with ErrLocked while another
 // holds it. evoke's handlers load, decide and record without a version
@@ -55,6 +57,7 @@ type Service struct {
 	repos *evoke.AggregateHandler
 	items *evoke.AggregateHandler
 	runs  *evoke.AggregateHandler
+	accts *evoke.AggregateHandler
 	wf    workflow.Workflow
 
 	idx *index
@@ -87,6 +90,7 @@ func Open(home string) (*Service, error) {
 		repos: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRepo(id) }),
 		items: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewItem(id, wf) }),
 		runs:  evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewRun(id) }),
+		accts: evoke.NewAggregateHandler(st, func(id uuid.UUID) evoke.Aggregate { return domain.NewAccount(id) }),
 		idx:   newIndex(wf, filepath.Join(home, "repos")),
 		hub:   &hub{subs: map[chan Record]bool{}},
 	}
@@ -96,6 +100,13 @@ func Open(home string) (*Service, error) {
 	}
 	st.RegisterPublisher(s.idx)
 	st.RegisterPublisher(s.hub)
+	// Clones made before their repo had an account, or whose config was
+	// edited by hand, act as the right account from now on.
+	for _, r := range s.idx.repoList() {
+		if err := s.applyRepoGit(r); err != nil {
+			log.Printf("%s: setting up the clone's git config: %v", r.Name, err)
+		}
+	}
 	return s, nil
 }
 
@@ -150,6 +161,11 @@ type Clone struct {
 	Base    string `json:"base"`    // the branch checked out
 	Commit  string `json:"commit"`  // the base's commit, abbreviated
 	Subject string `json:"subject"` // and its subject line
+	// Account is the account orange acts as on the repo ("" for none), and
+	// PushError the remote's refusal of a dry-run push with it ("" if it
+	// would accept orange's pushes).
+	Account   string `json:"account,omitempty"`
+	PushError string `json:"push_error,omitempty"`
 }
 
 // RepoDir is where the repo named name is cloned: repos/<name> in the home.
@@ -167,9 +183,15 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 	if _, err := s.idx.repo(r.Name); err == nil {
 		return Repo{}, Clone{}, fmt.Errorf("repo %s: %w", r.Name, domain.ErrExists)
 	}
+	acct, hasAcct := s.idx.accountForForge(r.Forge)
+	sshCmd := ""
+	if hasAcct {
+		sshCmd = gitutil.SSHCommand(acct.KeyFile)
+		log.Printf("%s: acting as %s (key %s)", r.Name, acct.Handle, acct.Fingerprint)
+	}
 	if base == "" {
 		log.Printf("%s: asking %s for its default branch", r.Name, r.URL)
-		b, err := gitutil.RemoteHead(r.URL)
+		b, err := gitutil.RemoteHead(r.URL, sshCmd)
 		if err != nil {
 			log.Printf("%s: %v", r.Name, err)
 			return Repo{}, Clone{}, domain.Mark(err, domain.ErrInvalid)
@@ -188,7 +210,7 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 		return Repo{}, Clone{}, err
 	}
 	log.Printf("%s: cloning %s (branch %s) into %s", r.Name, r.URL, base, dir)
-	if err := gitutil.Clone(r.URL, base, tmp); err != nil {
+	if err := gitutil.Clone(r.URL, base, tmp, sshCmd); err != nil {
 		os.RemoveAll(tmp)
 		log.Printf("%s: clone failed: %v", r.Name, err)
 		return Repo{}, Clone{}, domain.Mark(err, domain.ErrInvalid)
@@ -203,25 +225,39 @@ func (s *Service) AddRepo(r remote.Remote, base, test string) (Repo, Clone, erro
 		os.RemoveAll(tmp)
 		return Repo{}, Clone{}, err
 	}
-	repo, err := s.registerRepo(uuid.New(), r, base, test)
+	var handle string
+	if hasAcct {
+		handle = acct.Handle
+	}
+	repo, err := s.registerRepo(uuid.New(), r, base, test, handle)
 	if err != nil {
 		os.RemoveAll(dir) // the clone just made; nothing else uses it yet
 		return Repo{}, Clone{}, err
 	}
 	log.Printf("%s: cloned into %s, %s at %s %q; registered", r.Name, dir, base, commit, subject)
-	return repo, Clone{Dir: dir, Base: base, Commit: commit, Subject: subject}, nil
+	clone := Clone{Dir: dir, Base: base, Commit: commit, Subject: subject, Account: handle}
+	if err := s.applyRepoGit(repo); err != nil {
+		log.Printf("%s: setting up the clone's git config: %v", r.Name, err)
+	}
+	if err := gitutil.PushCheck(dir); err != nil {
+		clone.PushError = err.Error()
+		log.Printf("%s: orange can't push to %s: %v", r.Name, r.URL, err)
+	} else {
+		log.Printf("%s: orange can push to %s", r.Name, r.URL)
+	}
+	return repo, clone, nil
 }
 
 // registerRepo records r's registration as a new repo with id. AddRepo
 // clones it first. Names are unique; checking under s.mu makes that
 // reliable, since every command goes through it.
-func (s *Service) registerRepo(id uuid.UUID, r remote.Remote, base, test string) (Repo, error) {
+func (s *Service) registerRepo(id uuid.UUID, r remote.Remote, base, test, account string) (Repo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.idx.repo(r.Name); err == nil {
 		return Repo{}, fmt.Errorf("repo %s: %w", r.Name, domain.ErrExists)
 	}
-	if err := s.repos.Handle(domain.RegisterRepo{ID: id, Name: r.Name, Forge: r.Forge, URL: r.URL, Base: base, Test: test}); err != nil {
+	if err := s.repos.Handle(domain.RegisterRepo{ID: id, Name: r.Name, Forge: r.Forge, URL: r.URL, Base: base, Test: test, Account: account}); err != nil {
 		return Repo{}, clean(err)
 	}
 	return s.idx.repo(r.Name)
@@ -235,10 +271,21 @@ func (s *Service) SetRepoField(repo, key, value string) (Repo, error) {
 	if err != nil {
 		return Repo{}, err
 	}
+	if key == "account" && value != "" {
+		if _, err := s.idx.account(value); err != nil {
+			return Repo{}, err
+		}
+	}
 	if err := s.repos.Handle(domain.SetRepoField{ID: r.ID, Key: key, Value: value}); err != nil {
 		return Repo{}, clean(err)
 	}
-	return s.idx.repo(repo)
+	r, err = s.idx.repo(repo)
+	if err == nil && key == "account" {
+		if err := s.applyRepoGit(r); err != nil {
+			log.Printf("%s: setting up the clone's git config: %v", r.Name, err)
+		}
+	}
+	return r, err
 }
 
 // Repos returns the registered repos, by name.
