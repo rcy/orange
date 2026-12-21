@@ -182,6 +182,9 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		x.accts[rec.AggregateID] = &Account{ID: rec.AggregateID, Handle: e.Handle, Forge: e.Forge, PublicKey: e.PublicKey,
 			Fingerprint: e.Fingerprint, KeyFile: e.KeyFile}
 		return nil
+	case domain.AccountRemoved:
+		delete(x.accts, rec.AggregateID)
+		return nil
 	case domain.RepoPromptSet:
 		r, ok := x.repos[rec.AggregateID]
 		if !ok {

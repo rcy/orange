@@ -70,6 +70,31 @@ func (s *Service) AddAccount(handle, forge string) (Account, error) {
 	return a, nil
 }
 
+// RemoveAccount stops orange acting as its account: it records the
+// removal, deletes the key orange made for it (unpublish it from the
+// forge account too), and puts every clone back on git's defaults. It
+// returns the account that was removed.
+func (s *Service) RemoveAccount() (Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.idx.account()
+	if !ok {
+		return Account{}, fmt.Errorf("orange has no account: %w", domain.ErrNotFound)
+	}
+	if err := s.accts.Handle(domain.RemoveAccount{ID: a.ID}); err != nil {
+		return Account{}, clean(err)
+	}
+	for _, f := range []string{a.KeyFile, a.KeyFile + ".pub"} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("removing %s: %v", f, err)
+		}
+	}
+	os.Remove(filepath.Dir(a.KeyFile)) // only if empty
+	log.Printf("orange no longer acts as %s; deleted its key %s", a.Handle, a.Fingerprint)
+	s.applyAllRepoGit()
+	return a, nil
+}
+
 // Account returns the account orange acts as, if it has one.
 func (s *Service) Account() (Account, bool) { return s.idx.account() }
 

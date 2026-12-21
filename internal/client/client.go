@@ -153,6 +153,13 @@ func (c *Client) AddAccount(req api.AccountRequest) (service.Account, error) {
 	return out, c.do("POST", "/account", req, &out)
 }
 
+// RemoveAccount has the service stop acting as its account and delete its
+// key; it returns the account removed.
+func (c *Client) RemoveAccount() (service.Account, error) {
+	var out service.Account
+	return out, c.do("DELETE", "/account", nil, &out)
+}
+
 // CheckPush has the service check whether it may push to repo's remote,
 // or every repo's if repo is "".
 func (c *Client) CheckPush(repo string) ([]service.PushCheck, error) {

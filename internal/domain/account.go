@@ -24,6 +24,15 @@ type AccountAdded struct {
 	KeyFile     string `json:"key_file"`
 }
 
+// AccountRemoved: orange no longer acts as the account (its key is
+// deleted); it uses git's defaults until it has another.
+type AccountRemoved struct{}
+
+// RemoveAccount removes the account.
+type RemoveAccount struct{ ID uuid.UUID }
+
+func (c RemoveAccount) AggregateID() uuid.UUID { return c.ID }
+
 // AddAccount records the account (a new random ID). The service makes its
 // key first.
 type AddAccount struct {
@@ -35,14 +44,21 @@ func (c AddAccount) AggregateID() uuid.UUID { return c.ID }
 
 // Account is the identity orange acts as.
 type Account struct {
-	ID    uuid.UUID
-	Added bool
+	ID      uuid.UUID
+	Added   bool
+	Removed bool
 }
 
 // NewAccount returns the empty Account aggregate for id.
 func NewAccount(id uuid.UUID) *Account { return &Account{ID: id} }
 
 func (a *Account) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
+	if c, ok := cmd.(RemoveAccount); ok {
+		if !a.Added || a.Removed {
+			return nil, fmt.Errorf("account %s: %w", c.ID, ErrNotFound)
+		}
+		return []evoke.Event{AccountRemoved{}}, nil
+	}
 	c, ok := cmd.(AddAccount)
 	if !ok {
 		return nil, fmt.Errorf("account: unknown command %T", cmd)
@@ -57,9 +73,13 @@ func (a *Account) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 }
 
 func (a *Account) Apply(e evoke.Event) error {
-	if _, ok := e.(AccountAdded); !ok {
+	switch e.(type) {
+	case AccountAdded:
+		a.Added = true
+	case AccountRemoved:
+		a.Removed = true
+	default:
 		return fmt.Errorf("account: unknown event %T", e)
 	}
-	a.Added = true
 	return nil
 }

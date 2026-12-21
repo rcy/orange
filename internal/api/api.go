@@ -19,6 +19,7 @@
 //	GET  /account                the account orange acts as (404 if none)
 //	POST /account                give orange its account, with a new SSH key:
 //	                             {"handle", "forge"?}; replies with its public key
+//	DELETE /account              stop acting as it, and delete its key
 //	POST /account/check          can orange push? {"repo"?}: a dry-run push from
 //	                             each repo (or repo)
 //	GET  /runs/{id}              an agent run's transcript (id, or its first 8+
@@ -154,6 +155,14 @@ func Handler(svc *service.Service, stop <-chan struct{}) http.Handler {
 			return
 		}
 		reply(w, http.StatusCreated, a)
+	})
+	mux.HandleFunc("DELETE /account", func(w http.ResponseWriter, r *http.Request) {
+		a, err := svc.RemoveAccount()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		reply(w, http.StatusOK, a)
 	})
 	mux.HandleFunc("POST /account/check", func(w http.ResponseWriter, r *http.Request) {
 		var req AccountCheckRequest

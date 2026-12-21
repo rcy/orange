@@ -434,4 +434,31 @@ func TestAccount(t *testing.T) {
 	if got, ok := s.Account(); !ok || got.Handle != "orange.rcy.sh" {
 		t.Errorf("account after replay = %+v, %v", got, ok)
 	}
+
+	// Removing it deletes the key, puts the clones back on git's defaults,
+	// and lets another be added, under the same handle or not.
+	removed, err := s.RemoveAccount()
+	if err != nil || removed.Handle != "orange.rcy.sh" {
+		t.Fatalf("remove = %+v, %v", removed, err)
+	}
+	if _, ok := s.Account(); ok {
+		t.Error("still has an account")
+	}
+	if _, err := os.Stat(a.KeyFile); !os.IsNotExist(err) {
+		t.Errorf("key still there: %v", err)
+	}
+	if gitConfig(t, r.Dir, "core.sshCommand") != "" || gitConfig(t, r.Dir, "user.name") != "" {
+		t.Error("clone still acts as the removed account")
+	}
+	if _, err := s.RemoveAccount(); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("remove twice: %v, want ErrNotFound", err)
+	}
+	if _, err := s.AddAccount("orange.rcy.sh", ""); err != nil {
+		t.Errorf("re-add after remove: %v", err)
+	}
+	s.Close()
+	s = open(t, home)
+	if got, ok := s.Account(); !ok || got.Handle != "orange.rcy.sh" {
+		t.Errorf("after replay = %+v, %v", got, ok)
+	}
 }

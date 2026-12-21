@@ -59,7 +59,7 @@ type Actor struct {
 // HandleCommand returns them the same way.
 func RegisterEvents(r evoke.EventRegisterer) {
 	for _, e := range []evoke.Event{
-		AccountAdded{},
+		AccountAdded{}, AccountRemoved{},
 		RepoRegistered{}, RepoFieldSet{}, RepoPromptSet{},
 		ItemCreated{}, ItemFieldSet{}, Transitioned{}, SectionAppended{}, BranchPushed{},
 		RunStarted{}, RunOutput{}, RunFinished{},

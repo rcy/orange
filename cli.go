@@ -156,10 +156,10 @@ func indentText(s, prefix string) string {
 	return strings.Join(lines, "\n")
 }
 
-// runAccount is `orange account [add|check]`: the identity this orange
+// runAccount is `orange account [add|remove|check]`: the identity this orange
 // instance acts as on the forge, for every repo.
 func runAccount(args []string) {
-	usage := "usage:\n  orange account                 show it\n  orange account add <handle> [-forge tangled]\n  orange account check [-repo r]"
+	usage := "usage:\n  orange account                 show it\n  orange account add <handle> [-forge tangled]\n  orange account remove\n  orange account check [-repo r]"
 	c := client.New(home())
 	if len(args) == 0 {
 		a, err := c.Account()
@@ -191,6 +191,14 @@ func runAccount(args []string) {
 			fmt.Printf("Publish the key above on the %s account %s.\n", a.Forge, a.Handle)
 		}
 		fmt.Println("Then check that the forge accepts it: orange account check")
+	case "remove":
+		if len(args) != 1 {
+			fatalf("%s", usage)
+		}
+		a, err := c.RemoveAccount()
+		check(err)
+		fmt.Printf("orange no longer acts as %s; its key (%s) is deleted, and git uses your own credentials again.\n", a.Handle, a.Fingerprint)
+		fmt.Printf("If you published that key on %s, remove it there too. Give orange an account again with: orange account add <handle>\n", a.Handle)
 	case "check":
 		fs := flag.NewFlagSet("orange account check", flag.ExitOnError)
 		repo := fs.String("repo", "", "check this repo only")

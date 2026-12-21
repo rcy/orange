@@ -81,7 +81,7 @@ const usage = `usage: orange <command> [flags]
                      (base, test)
   account            the account orange acts as on the forge, for every repo;
                      account add <handle> gives it one (a new SSH key to
-                     publish on it); account check tests a push
+                     publish on it); account remove; account check tests a push
   prompt plan|implement
                      edit the repo's prompt for a stage in $EDITOR (-show, -default)
   runs N             list item N's agent runs
