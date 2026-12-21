@@ -70,6 +70,8 @@ var Default = Workflow{
 		{Name: "coding", Owner: Engine},
 		{Name: "code-blocked", Owner: Human, Hint: "answer the questions"},
 		{Name: "code-review", Owner: Human, Hint: "review and merge the branch on the forge"},
+		{Name: "merge-conflict", Owner: Engine},
+		{Name: "merge-conflict-resolving", Owner: Engine},
 		{Name: Final},
 		{Name: Abandoned},
 	},
@@ -89,6 +91,16 @@ var Default = Workflow{
 		edge("code-blocked", "retry", "code"),
 		edge("code-review", "revise", "code"),
 		edge("code-review", "merged", Final, Engine, Human),
+		// The base moved and the branch no longer merges cleanly: found
+		// when coding starts, or while the branch is in review. An agent
+		// merges the base in, resolving the conflicts, then the item goes
+		// back where it was (review, or coding).
+		edge("coding", "conflict", "merge-conflict"),
+		edge("code-review", "conflict", "merge-conflict", Engine),
+		edge("merge-conflict", "start", "merge-conflict-resolving"),
+		edge("merge-conflict-resolving", "done", "code-review"),
+		edge("merge-conflict-resolving", "resume", "code"),
+		edge("merge-conflict-resolving", "blocked", "code-blocked"),
 		edge("split", "done", Final),
 	},
 }

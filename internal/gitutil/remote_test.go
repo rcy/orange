@@ -396,3 +396,36 @@ func TestAgentEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestConflictsAndStartMerge(t *testing.T) {
+	dir := t.TempDir()
+	repo := filepath.Join(dir, "r")
+	sh(t, "", "init", "-q", "-b", "main", repo)
+	write := func(text, msg string) {
+		os.WriteFile(filepath.Join(repo, "a.txt"), []byte(text), 0o644)
+		sh(t, repo, "add", "a.txt")
+		sh(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg)
+	}
+	write("one\n", "first")
+	sh(t, repo, "checkout", "-q", "-b", "work")
+	write("work\n", "work")
+	sh(t, repo, "checkout", "-q", "main")
+	write("main\n", "main moved")
+	sh(t, repo, "checkout", "-q", "work")
+
+	files, err := Conflicts(repo, "main", "work")
+	if err != nil || len(files) != 1 || files[0] != "a.txt" {
+		t.Fatalf("Conflicts = %v, %v", files, err)
+	}
+	if files, err := Conflicts(repo, "main~1", "work"); err != nil || len(files) != 0 {
+		t.Errorf("no conflict: %v, %v", files, err)
+	}
+	t.Setenv("GIT_AUTHOR_NAME", "t")
+	t.Setenv("GIT_AUTHOR_EMAIL", "t@t")
+	sh(t, repo, "config", "user.name", "t")
+	sh(t, repo, "config", "user.email", "t@t")
+	files, err = StartMerge(repo, "main", "Merge main")
+	if err != nil || len(files) != 1 || files[0] != "a.txt" || !Merging(repo) {
+		t.Fatalf("StartMerge = %v, %v; merging %v", files, err, Merging(repo))
+	}
+}

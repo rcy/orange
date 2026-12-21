@@ -27,20 +27,22 @@ digraph orange {
   planBlocked  [label="plan-blocked",                           fillcolor="#ffd6d6", penwidth=2];
   planReview   [label="plan-review",                            fillcolor="#ffd6d6", penwidth=2];
   code         [label="code\n\"code this\"",                    fillcolor="#cfe2ff"];
-  split        [label="split\n(stage 3)",                       fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  split        [label="split\nsteps, one at a time",           fillcolor="#f3f3f3", style="rounded,filled,dashed"];
   coding       [label="coding\nagent coding",                   fillcolor="#f3f3f3", style="rounded,filled,dashed"];
   codeBlocked  [label="code-blocked",                           fillcolor="#ffd6d6", penwidth=2];
   codeReview   [label="code-review\nbranch pushed;\nPR on the forge", fillcolor="#ffd6d6", penwidth=2];
+  mergeConflict  [label="merge-conflict\nthe base moved",        fillcolor="#cfe2ff"];
+  resolving      [label="merge-conflict-resolving\nagent merging", fillcolor="#f3f3f3", style="rounded,filled,dashed"];
   done         [label="done\nmerged on the forge",              fillcolor="#d4edda", style="rounded,filled,dashed"];
   abandoned    [label="abandoned\n(abandon, from any state\nbut done; cleaned up)", fillcolor="#eeeeee", style="rounded,filled,dashed"];
 
   // my signals
   edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
-  draft        -> plan        [label="start"];
+  draft        -> plan        [label="start\n(or assigned\non Tangled)"];
   planBlocked  -> plan        [label="retry"];
   planReview   -> code        [label="approve"];
   planReview   -> plan        [label="revise\n(with feedback)"];
-  codeBlocked  -> code        [label="retry\n(with answers /\nafter resolving a conflict)"];
+  codeBlocked  -> code        [label="retry\n(with answers)"];
   codeReview   -> code        [label="revise\n(with feedback)"];
   codeReview   -> abandoned   [label="abandon\n(and from every\nother state)", style=dashed];
 
@@ -50,11 +52,17 @@ digraph orange {
   planning     -> planReview  [label="done\n(plan)"];
   planning     -> planBlocked [label="fail", style=dashed];
   code         -> coding      [label="start\n(claim)"];
-  code         -> split       [label="split", style=dotted];
+  code         -> split       [label="split\n(an approved\nsplit)"];
   code         -> codeBlocked [label="fail", style=dashed];
   coding       -> codeReview  [label="done\n(tests pass,\ncommitted, pushed)"];
-  coding       -> codeBlocked [label="blocked\n(questions / failed /\nmerge conflict)", style=dashed];
-  split        -> done        [label="done\n(all steps\nmerged)", style=dotted];
+  coding       -> codeBlocked [label="blocked\n(questions / failed)", style=dashed];
+  coding       -> mergeConflict [label="conflict\n(at the start)"];
+  codeReview   -> mergeConflict [label="conflict\n(the base moved)"];
+  mergeConflict -> resolving  [label="start\n(claim)"];
+  resolving    -> codeReview  [label="done\n(resolved, tests\npass, pushed)"];
+  resolving    -> code        [label="resume\n(then code)"];
+  resolving    -> codeBlocked [label="blocked", style=dashed];
+  split        -> done        [label="done\n(all steps\nmerged)"];
 
   // either
   edge [color="#6a1b9a", fontcolor="#6a1b9a", penwidth=2];

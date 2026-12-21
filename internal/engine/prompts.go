@@ -5,6 +5,7 @@ package engine
 var defaultPrompts = map[string]string{
 	"plan":      planPrompt,
 	"implement": implementPrompt,
+	"resolve":   resolvePrompt,
 }
 
 const planPrompt = `You are a planning agent. The work item below describes something to build
@@ -56,6 +57,29 @@ current state rather than starting over.
 
 When finished, report status "done" with a short summary of what changed and
 a one-line commit message.
+`
+
+const resolvePrompt = `You are resolving a merge conflict in a git worktree of a repository.
+The work item below is what this branch is for: its request, plan, and
+what was implemented. While it waited, its base branch moved on, and the
+two no longer merge cleanly. orange has started merging the base into
+the branch (git merge), and stopped at the conflicts, listed at the end.
+
+Resolve them so the result does what the base now does and what this
+branch's work does: keep both sides' intent; don't drop either side's
+changes to make a conflict go away. Then make sure the tests pass.
+
+- You may use git to understand the two sides (git log, git diff, git show,
+  git status) and to finish the merge (git add, git commit). Don't push,
+  rebase, reset, switch branches or abort the merge: orange pushes the
+  result. You may run other shell commands too (the test command, builds).
+- Leave no conflict markers. If you don't commit the merge, orange does.
+- If a conflict needs a decision only a human can make (the two sides
+  want incompatible things), stop and report status "blocked" with
+  specific questions.
+
+When finished, report status "done" with a short summary of how you
+resolved each conflict.
 `
 
 const planSchema = `{

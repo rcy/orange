@@ -17,6 +17,12 @@ import (
 // That is not a sandbox: see Later in the roadmap.
 var implementTools = []string{"Read", "Grep", "Glob", "Edit", "Write", "Bash"}
 
+// conflict is a stop for a merge conflict with the base, in files: it
+// goes to merge-conflict, for an agent to resolve.
+type conflict struct{ files []string }
+
+func (c *conflict) Error() string { return "merge conflict in " + strings.Join(c.files, ", ") }
+
 // blocked is a stop that needs a person: the note says why and what to do.
 type blocked struct {
 	heading, body string
@@ -61,6 +67,15 @@ func (e *Engine) code(it service.Item, repo service.Repo) {
 	}
 	if errors.Is(err, errStopped) {
 		e.log.Printf("%s#%d: coding stopped; it will be blocked for a retry when orange starts again", it.Repo, it.Number)
+		return
+	}
+	var c *conflict
+	if errors.As(err, &c) {
+		if ferr := e.conflicted(it, repo, c.files); ferr != nil {
+			e.log.Printf("%s#%d: moving to merge-conflict: %v", it.Repo, it.Number, ferr)
+		} else {
+			e.log.Printf("%s#%d: %v; resolving it first", it.Repo, it.Number, err)
+		}
 		return
 	}
 	if err == nil {
@@ -114,11 +129,16 @@ func (e *Engine) runImplementer(it service.Item, repo service.Repo, wt, branch, 
 		return "", nil, fmt.Errorf("committing leftover changes in the worktree: %w", err)
 	}
 	// Bring the branch up to date with the base before the agent starts. A
-	// conflict means someone else's work collided; a person looks at it.
-	if _, conflict, err := gitutil.SyncWithRef(wt, baseRef, branch, fmt.Sprintf("Then run `orange retry %d`.", it.Number)); err != nil {
+	// conflict means someone else's work collided; it's resolved first.
+	if files, err := gitutil.Conflicts(wt, baseRef, "HEAD"); err != nil {
 		return "", nil, err
-	} else if conflict != "" {
-		return "", nil, &blocked{"Merge conflict", conflict}
+	} else if len(files) > 0 {
+		return "", nil, &conflict{files}
+	}
+	if _, note, err := gitutil.SyncWithRef(wt, baseRef, branch, fmt.Sprintf("Then run `orange retry %d`.", it.Number)); err != nil {
+		return "", nil, err
+	} else if note != "" {
+		return "", nil, &blocked{"Merge conflict", note}
 	}
 
 	// Tripwires: the clone must not change, and the agent must not commit.

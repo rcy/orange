@@ -157,6 +157,8 @@ func posts(it service.Item, links map[int]string) []post {
 			out = append(out, post{key, "### Merged\n\n" + s.Body, s.Seq})
 		case "split":
 			out = append(out, post{key, "### Split\n\n" + s.Body + "\n\n`/approve` to have orange do it in these steps, one at a time (each its own issue), or `/revise <feedback>` for another plan.", s.Seq})
+		case "conflict", "resolved":
+			out = append(out, post{key, "### " + s.Heading + "\n\n" + s.Body, s.Seq})
 		case "steps":
 			out = append(out, post{key, linkNumbers(s.Body, links), s.Seq})
 		}

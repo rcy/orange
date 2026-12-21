@@ -39,6 +39,17 @@ func (e *Engine) checkMerges(fetched map[string]bool) {
 			continue
 		}
 		if !landed {
+			// Still in review: does it still merge cleanly?
+			files, err := gitutil.Conflicts(repo.Dir, "origin/"+base, it.Branch.HeadSHA)
+			if err != nil {
+				e.log.Printf("%s#%d: checking for conflicts: %v", it.Repo, it.Number, err)
+			} else if len(files) > 0 {
+				if err := e.conflicted(it, repo, files); err != nil {
+					e.log.Printf("%s#%d: moving to merge-conflict: %v", it.Repo, it.Number, err)
+				} else {
+					e.log.Printf("%s#%d: %s no longer merges cleanly into %s; resolving it", it.Repo, it.Number, it.Branch.Name, base)
+				}
+			}
 			continue
 		}
 		notes := gitutil.Cleanup(repo.Dir, e.worktreeFor(it), it.Branch.Name, it.Branch.HeadSHA)

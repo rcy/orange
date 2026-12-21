@@ -156,6 +156,8 @@ func (e *Engine) Step(ctx context.Context, checkMerges bool) {
 			e.plan(it, repo)
 		case "code":
 			e.code(it, repo)
+		case "merge-conflict":
+			e.resolve(it, repo)
 		}
 	}
 	if ctx.Err() == nil {
@@ -170,7 +172,7 @@ func (e *Engine) Step(ctx context.Context, checkMerges bool) {
 func (e *Engine) next() (service.Item, bool) {
 	var found *service.Item
 	for _, it := range e.svc.Items(service.Filter{}) {
-		if it.State != "plan" && it.State != "code" {
+		if it.State != "plan" && it.State != "code" && it.State != "merge-conflict" {
 			continue
 		}
 		if found == nil || it.Updated.Before(found.Updated) {
@@ -196,7 +198,7 @@ func (e *Engine) Recover() {
 				}
 			}
 		}
-		signal := map[string]string{"planning": "fail", "coding": "blocked"}[it.State]
+		signal := map[string]string{"planning": "fail", "coding": "blocked", "merge-conflict-resolving": "blocked"}[it.State]
 		if signal == "" {
 			continue
 		}

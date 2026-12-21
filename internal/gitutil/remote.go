@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -239,4 +240,59 @@ func Start(dir, url, branch, sshCommand, name, message string) error {
 		}
 	}
 	return nil
+}
+
+// Conflicts reports the files that would conflict if ref were merged into
+// head, without touching any worktree (git merge-tree): none if it would
+// merge cleanly.
+func Conflicts(dir, ref, head string) ([]string, error) {
+	out, err := gitCommand("-C", dir, "merge-tree", "--write-tree", "--name-only", "--no-messages", ref, head).Output()
+	if err == nil {
+		return nil, nil
+	}
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 {
+		return nil, fmt.Errorf("git merge-tree %s %s: %w: %s", ref, head, err, exitStderr(err))
+	}
+	// Exit 1: conflicts. The first line is the tree, then the files.
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	var files []string
+	for _, l := range lines[1:] {
+		if l = strings.TrimSpace(l); l != "" && !slices.Contains(files, l) {
+			files = append(files, l)
+		}
+	}
+	return files, nil
+}
+
+// StartMerge merges ref into the worktree's branch, leaving any conflicts
+// in place for someone to resolve. It returns the conflicted files; none
+// means the merge is done (committed) or there was nothing to merge.
+func StartMerge(wt, ref, message string) ([]string, error) {
+	if gitCommand("-C", wt, "merge-base", "--is-ancestor", ref, "HEAD").Run() == nil {
+		return nil, nil
+	}
+	out, err := gitCommand("-C", wt, "merge", "--no-edit", "-m", message, ref).CombinedOutput()
+	if err == nil {
+		return nil, nil
+	}
+	files, _ := Run(wt, "diff", "--name-only", "--diff-filter=U")
+	if files == "" {
+		gitCommand("-C", wt, "merge", "--abort").Run()
+		return nil, fmt.Errorf("merging %s failed (aborted):\n\n```text\n%s\n```", ref, Tail(string(out), 40))
+	}
+	return strings.Split(files, "\n"), nil
+}
+
+// Merging reports whether a merge is in progress in the worktree.
+func Merging(wt string) bool {
+	return gitCommand("-C", wt, "rev-parse", "--verify", "--quiet", "MERGE_HEAD").Run() == nil
+}
+
+func exitStderr(err error) string {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return strings.TrimSpace(string(ee.Stderr))
+	}
+	return ""
 }
