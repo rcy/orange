@@ -1,11 +1,11 @@
 // Package forge connects orange to the forges its repos live on: it takes
 // work and signals in from them. For now that is Tangled: on each repo
 // registered as owner/name on Tangled, an issue assigned to orange's
-// account becomes an item (numbered like the issue), comments from the
-// repo's owner and collaborators become notes on it, a command
-// (`/<signal> [text]`: /start, /approve, /revise <feedback>, /retry
-// <answers>, /abandon) moves it, and closing the issue or unassigning orange abandons
-// it. The other way, the issue shows the item (show.go): an orange:<state>
+// account becomes an item (numbered like the issue) and is started at
+// once (planned), comments from the repo's owner and collaborators become
+// notes on it, a command (`/<signal> [text]`: /approve, /revise
+// <feedback>, /retry <answers>, /abandon) moves it, and closing the issue
+// or unassigning orange abandons it. The other way, the issue shows the item (show.go): an orange:<state>
 // label, orange's plan, questions and work as comments, and the issue
 // completed or closed when the item is finished.
 //
@@ -261,7 +261,16 @@ func (p *Poller) take(ctx context.Context, c *tangled.Client, r service.Repo, t 
 		return it, err
 	}
 	p.Log.Printf("%s#%d: taken in from Tangled (assigned to orange by %s's issue)", r.Name, it.Number, by.ID)
-	return it, nil
+	if origin.Parent != uuid.Nil {
+		return it, nil // a step: the engine starts it
+	}
+	// Assigning an issue to orange is asking it to plan it.
+	started, err := p.svc.FireRef(r.Name, it.Number, "start", by, "draft", nil, t.URI+"#assigned")
+	if err != nil {
+		p.Log.Printf("%s#%d: starting it: %v", r.Name, it.Number, err)
+		return it, nil
+	}
+	return started, nil
 }
 
 // abandon gives up on an item whose issue was closed or isn't assigned to
@@ -332,8 +341,14 @@ func (p *Poller) comments(ctx context.Context, c *tangled.Client, r service.Repo
 func (p *Poller) refuse(ctx context.Context, c *tangled.Client, r service.Repo, tr tangled.Repo, it service.Item, t tangled.TicketView, cm tangled.CommentView, signal string, why error) {
 	cur, _ := p.svc.Item(r.Name, it.Number)
 	msg := fmt.Sprintf("orange couldn't do `/%s` on #%d: %v.", signal, it.Number, why)
-	if len(cur.Signals) > 0 {
-		msg += fmt.Sprintf(" In `%s` you can use: %s.", cur.State, "`/"+strings.Join(cur.Signals, "`, `/")+"`")
+	var yours []string // what people may send now (not the engine's own signals)
+	for _, s := range cur.Signals {
+		if p.svc.Workflow().Allowed(cur.State, s, domain.KindHuman) {
+			yours = append(yours, s)
+		}
+	}
+	if len(yours) > 0 {
+		msg += fmt.Sprintf(" In `%s` you can use: %s.", cur.State, "`/"+strings.Join(yours, "`, `/")+"`")
 	}
 	replied, err := c.Replied(ctx, t.URI, cm.URI)
 	if err != nil {

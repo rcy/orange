@@ -299,7 +299,7 @@ func TestIssuesBecomeItems(t *testing.T) {
 		t.Fatalf("%d items, want only #5", len(items))
 	}
 	it := items[0]
-	if it.Number != 5 || it.Title != "Add a README" || it.Body != "Body of Add a README" || it.State != "draft" ||
+	if it.Number != 5 || it.Title != "Add a README" || it.Body != "Body of Add a README" || it.State != "plan" || len(it.History) != 1 || it.History[0].Actor.ID != "owner.example" ||
 		it.Link == nil || it.Link.Ref != issue || it.CreatedBy.ID != "owner.example" || it.CreatedBy.Source != "tangled" {
 		t.Errorf("item = %+v (link %+v, by %+v)", it, it.Link, it.CreatedBy)
 	}
@@ -313,15 +313,15 @@ func TestComments(t *testing.T) {
 	f := setup(t)
 	issue := f.tw.issue(5, "Add a README", "open", botDID)
 	f.tw.comment(issue, ownerDID, "Keep it short.")
-	f.tw.comment(issue, stranger, "/start")
+	f.tw.comment(issue, stranger, "/abandon")
 	f.tw.comment(issue, botDID, "something orange said")
-	f.tw.comment(issue, friend, "/start please go\nand mind the tone")
+	f.tw.comment(issue, friend, "/abandon please go\nand mind the tone")
 	f.p.Step(context.Background())
 	f.p.Step(context.Background()) // nothing twice
 
 	it := f.item(t, 5)
-	if it.State != "plan" {
-		t.Errorf("state %s, want plan (fired by the collaborator, not the stranger)", it.State)
+	if it.State != "abandoned" {
+		t.Errorf("state %s, want abandoned (by the collaborator, not the stranger)", it.State)
 	}
 	var comments, notes []string
 	for _, s := range it.Sections {
@@ -355,12 +355,12 @@ func TestRefusedFireIsAnsweredOnce(t *testing.T) {
 		t.Fatalf("%d replies, want 1", len(replies))
 	}
 	text := replies[0]["body"].(map[string]any)["text"].(string)
-	if !strings.Contains(text, "couldn't do `/approve` on #5") || !strings.Contains(text, "`/start`, `/abandon`") ||
+	if !strings.Contains(text, "couldn't do `/approve` on #5") || !strings.Contains(text, "In `plan` you can use: `/abandon`.") ||
 		replies[0]["replyTo"].(map[string]any)["uri"] != bogus {
 		t.Errorf("reply = %q to %v", text, replies[0]["replyTo"])
 	}
 	it := f.item(t, 5)
-	if it.State != "draft" || !f.svc.HasRef(it.ID, bogus) {
+	if it.State != "plan" || !f.svc.HasRef(it.ID, bogus) {
 		t.Errorf("state %s; handled %v", it.State, f.svc.HasRef(it.ID, bogus))
 	}
 	// A reply already there (orange stopped after replying) isn't repeated.
@@ -390,7 +390,7 @@ func TestClosingOrUnassigningAbandons(t *testing.T) {
 	f.p.Step(context.Background())
 	for n, why := range map[int]string{5: "was closed", 6: "no longer assigned to orange.test"} {
 		it := f.item(t, n)
-		if it.State != "abandoned" || len(it.History) != 1 || !strings.Contains(it.Sections[len(it.Sections)-1].Body, why) {
+		if it.State != "abandoned" || len(it.History) != 2 || !strings.Contains(it.Sections[len(it.Sections)-1].Body, why) {
 			t.Errorf("#%d: %s, history %d, %+v", n, it.State, len(it.History), it.Sections)
 		}
 	}
@@ -447,10 +447,10 @@ func TestLabelsFollowTheState(t *testing.T) {
 	f := setup(t)
 	issue := f.tw.issue(5, "Add a README", "open", botDID)
 	f.tw.mu.Lock()
-	f.tw.ticket(issue)["value"].(map[string]any)["tangledLabels"] = []any{map[string]any{"key": "bug"}, map[string]any{"key": "orange-plan"}}
+	f.tw.ticket(issue)["value"].(map[string]any)["tangledLabels"] = []any{map[string]any{"key": "bug"}, map[string]any{"key": "orange-draft"}}
 	f.tw.mu.Unlock()
 	f.p.Step(context.Background())
-	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"bug", "orange-draft"}) {
+	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"bug", "orange-plan"}) {
 		t.Errorf("labels = %v", got)
 	}
 	f.tw.mu.Lock()
@@ -460,9 +460,9 @@ func TestLabelsFollowTheState(t *testing.T) {
 	if n != len(f.svc.Workflow().States) || name != "orange:code-review" {
 		t.Errorf("%d labels defined; orange-code-review is %q", n, name)
 	}
-	f.tw.comment(issue, ownerDID, "/start")
+	f.svc.Fire(repoName, 5, "start", engineActor, "plan", nil)
 	f.p.Step(context.Background())
-	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"bug", "orange-plan"}) {
+	if got := f.tw.labelsOf(5); !reflect.DeepEqual(got, []string{"bug", "orange-planning"}) {
 		t.Errorf("labels after start = %v", got)
 	}
 }
@@ -471,7 +471,6 @@ func TestPostsOnce(t *testing.T) {
 	f := setup(t)
 	issue := f.tw.issue(5, "Add a README", "open", botDID)
 	f.tw.comment(issue, ownerDID, "Mind the tone.")
-	f.tw.comment(issue, ownerDID, "/start")
 	f.p.Step(context.Background())
 	// The engine plans it.
 	f.svc.Fire(repoName, 5, "start", engineActor, "plan", nil)
@@ -528,7 +527,7 @@ func TestFinishedIssues(t *testing.T) {
 	for _, s := range []struct {
 		sig string
 		by  domain.Actor
-	}{{"start", me}, {"start", engineActor}, {"done", engineActor}, {"approve", me}, {"start", engineActor}, {"done", engineActor}, {"merged", engineActor}} {
+	}{{"start", engineActor}, {"done", engineActor}, {"approve", me}, {"start", engineActor}, {"done", engineActor}, {"merged", engineActor}} {
 		if _, err := f.svc.Fire(repoName, 5, s.sig, s.by, "", nil); err != nil {
 			t.Fatalf("%s: %v", s.sig, err)
 		}
@@ -545,7 +544,7 @@ func TestFinishedIssues(t *testing.T) {
 		t.Errorf("#6 labels = %v", got)
 	}
 	// Closing it didn't count as abandoning it again.
-	if it := f.item(t, 6); len(it.History) != 1 {
+	if it := f.item(t, 6); len(it.History) != 2 { // started, abandoned
 		t.Errorf("#6 history = %+v", it.History)
 	}
 }
