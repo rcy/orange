@@ -56,6 +56,8 @@ type Item struct {
 
 	// Link is where the item came from outside orange, if it did.
 	Link *Link `json:"link,omitempty"`
+	// Pull is the pull request its work is reviewed in, once opened.
+	Pull *Link `json:"pull,omitempty"`
 
 	// A step of a split: Parent is the split item, Step this one's place
 	// (from 1) of Steps. A split item lists its steps' items, in order, as
@@ -84,6 +86,7 @@ type ItemRef struct {
 type Link struct {
 	Ref string `json:"ref"`           // its at-uri
 	URL string `json:"url,omitempty"` // where people see it
+	Seq int64  `json:"seq,omitempty"` // when it was linked (a pull request)
 }
 
 // Branch is an item's branch as last pushed to the repo's remote.
@@ -315,6 +318,10 @@ func (x *index) apply(rec evoke.RecordedEvent) error {
 		it.remember(e.Ref)
 	case domain.RefHandled:
 		it.remember(e.Ref)
+	case domain.PullLinked:
+		it.remember(e.Ref)
+		it.Pull = &Link{Ref: e.Ref, URL: pullURL(x.repos[it.RepoID], e.Ref), Seq: rec.Sequence}
+		x.byLink[e.Ref] = it.ID
 	case domain.BranchPushed:
 		it.Branch = &Branch{Name: e.Branch, BaseSHA: e.BaseSHA, HeadSHA: e.HeadSHA, Remote: e.Remote, At: at}
 	default:
@@ -339,6 +346,10 @@ func (x *index) view(it *Item) Item {
 	if it.Link != nil {
 		l := *it.Link
 		v.Link = &l
+	}
+	if it.Pull != nil {
+		l := *it.Pull
+		v.Pull = &l
 	}
 	v.Runs = make([]RunInfo, 0, len(it.runIDs))
 	for _, id := range it.runIDs {
@@ -557,6 +568,12 @@ func linkURL(r *Repo, ref string) string {
 		return ""
 	}
 	return "https://tangled.org/" + r.Name + "/issues/" + ref[i+len(ticket):]
+}
+
+// pullURL is where people see a Tangled pull request.
+func pullURL(r *Repo, ref string) string {
+	u := linkURL(r, ref)
+	return strings.Replace(u, "/issues/", "/pulls/", 1)
 }
 
 func (x *index) itemByRef(ref string) (Item, bool) {

@@ -61,7 +61,7 @@ func RegisterEvents(r evoke.EventRegisterer) {
 	for _, e := range []evoke.Event{
 		AccountAdded{}, AccountSignedIn{}, AccountRemoved{},
 		RepoRegistered{}, RepoFieldSet{}, RepoPromptSet{},
-		ItemCreated{}, ItemFieldSet{}, Transitioned{}, SectionAppended{}, BranchPushed{}, RefHandled{},
+		ItemCreated{}, ItemFieldSet{}, Transitioned{}, SectionAppended{}, BranchPushed{}, RefHandled{}, PullLinked{},
 		RunStarted{}, RunOutput{}, RunFinished{},
 	} {
 		evoke.RegisterEvent(r, e)

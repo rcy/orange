@@ -31,6 +31,9 @@ func (p *Poller) show(ctx context.Context, c *tangled.Client, r service.Repo, tr
 		p.Log.Printf("%s: defining orange's labels: %v", r.Name, err)
 		return
 	}
+	if cur, err = p.review(ctx, c, r, tr, cur); err != nil {
+		p.Log.Printf("%s#%d: %v", r.Name, cur.Number, err)
+	}
 	if ref, err := p.label(ctx, c, tr, cur, t); err != nil {
 		p.Log.Printf("%s#%d: labelling the issue: %v", r.Name, cur.Number, err)
 	} else if ref.CID != "" {
@@ -39,6 +42,9 @@ func (p *Poller) show(ctx context.Context, c *tangled.Client, r service.Repo, tr
 	if err := p.post(ctx, c, r, tr, cur, t); err != nil {
 		p.Log.Printf("%s#%d: posting to the issue: %v", r.Name, cur.Number, err)
 		return // finish the issue only once everything is posted
+	}
+	if err := p.finishPull(ctx, c, r, tr, cur); err != nil {
+		p.Log.Printf("%s#%d: %v", r.Name, cur.Number, err)
 	}
 	if t.State == "open" {
 		state := ""
@@ -141,7 +147,7 @@ func posts(it service.Item) []post {
 			}
 			out = append(out, post{key, "### " + s.Heading + "\n\n" + s.Body + "\n\n" + next, s.Seq})
 		case "implemented":
-			out = append(out, post{key, "### Implemented\n\n" + s.Body + "\n\n`/revise <feedback>` for changes, or merge the branch.", s.Seq})
+			out = append(out, post{key, "### Implemented\n\n" + s.Body, s.Seq})
 		case "merged":
 			out = append(out, post{key, "### Merged\n\n" + s.Body, s.Seq})
 		case "split":
@@ -149,6 +155,9 @@ func posts(it service.Item) []post {
 		case "steps":
 			out = append(out, post{key, s.Body, s.Seq})
 		}
+	}
+	if it.Pull != nil {
+		out = append(out, post{"pull", fmt.Sprintf("Pull request #%d is up for review. Merge it to finish, or `/revise <feedback>` (here or on the pull request) for changes.", tangled.Number(it.Pull.Ref)), it.Pull.Seq})
 	}
 	for _, h := range it.History {
 		if h.Actor.Kind != domain.KindEngine {

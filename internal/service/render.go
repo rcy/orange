@@ -27,6 +27,9 @@ func Markdown(it Item) string {
 			fmt.Fprintf(&b, "from: %s\n", it.Link.Ref)
 		}
 	}
+	if it.Pull != nil && it.Pull.URL != "" {
+		fmt.Fprintf(&b, "pull: %s\n", it.Pull.URL)
+	}
 	if it.Parent != nil {
 		fmt.Fprintf(&b, "step: %d of %d of #%d\n", it.Step, it.Steps, it.Parent.Number)
 	}

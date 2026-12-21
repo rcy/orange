@@ -64,6 +64,13 @@ type SectionAppended struct {
 	Ref   string `json:"ref,omitempty"` // what it came from, if outside orange (a comment's at-uri)
 }
 
+// PullLinked: the item's work is up for review in the pull request Ref
+// (on Tangled, its ticket's at-uri).
+type PullLinked struct {
+	Ref   string `json:"ref"`
+	Actor Actor  `json:"actor"`
+}
+
 // RefHandled: something from outside orange (a comment) was dealt with
 // without changing the item (a refused command, answered with a reply).
 type RefHandled struct {
@@ -160,6 +167,16 @@ type MarkHandled struct {
 
 func (c MarkHandled) AggregateID() uuid.UUID { return c.ID }
 
+// LinkPull records the pull request the item's work is reviewed in. An
+// item has at most one.
+type LinkPull struct {
+	ID    uuid.UUID
+	Ref   string
+	Actor Actor
+}
+
+func (c LinkPull) AggregateID() uuid.UUID { return c.ID }
+
 func (c AppendSection) AggregateID() uuid.UUID { return c.ID }
 
 // Item is one piece of work. Its state changes only through Fire.
@@ -169,6 +186,7 @@ type Item struct {
 	Created bool
 	ItemCreated
 	Test, Base string
+	Pull       string // the pull request, once linked
 	// refs is everything from outside orange the item has taken in, so
 	// that nothing is taken in twice.
 	refs map[string]bool
@@ -224,6 +242,14 @@ func (it *Item) HandleCommand(cmd evoke.Command) ([]evoke.Event, error) {
 			return nil, err
 		}
 		return []evoke.Event{RefHandled{Ref: c.Ref, Actor: c.Actor}}, nil
+	case LinkPull:
+		if c.Ref == "" {
+			return nil, fmt.Errorf("no pull request to link: %w", ErrInvalid)
+		}
+		if it.Pull != "" {
+			return nil, fmt.Errorf("item #%d is already in %s: %w", it.Number, it.Pull, ErrExists)
+		}
+		return []evoke.Event{PullLinked{Ref: c.Ref, Actor: c.Actor}}, nil
 	case RecordPush:
 		if c.Actor.Kind != KindEngine {
 			return nil, fmt.Errorf("only the engine pushes branches: %w", ErrNotAllowed)
@@ -340,6 +366,9 @@ func (it *Item) Apply(e evoke.Event) error {
 	case SectionAppended:
 		it.remember(e.Ref)
 	case RefHandled:
+		it.remember(e.Ref)
+	case PullLinked:
+		it.Pull = e.Ref
 		it.remember(e.Ref)
 	case BranchPushed:
 		// Text and push records; the aggregate's decisions don't depend on them.

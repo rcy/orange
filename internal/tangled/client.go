@@ -362,6 +362,107 @@ func (c *Client) CreateIssue(ctx context.Context, r Repo, title, body string, as
 	return c.create(ctx, r, NSIDTicket, "", rec)
 }
 
+// CreatePull opens a pull request in r: a ticket targeting the branch
+// target. Its changes are added with SubmitPatch.
+func (c *Client) CreatePull(ctx context.Context, r Repo, title, body, target string) (StrongRef, error) {
+	rec := map[string]any{
+		"$type":        NSIDTicket,
+		"title":        Markdown{Type: NSIDInline, Text: title},
+		"body":         Markdown{Type: NSIDMarkdown, Text: body},
+		"state":        "open",
+		"targetBranch": target,
+		"createdAt":    now(),
+	}
+	return c.create(ctx, r, NSIDTicket, "", rec)
+}
+
+// SubmitPatch adds a round to the pull request pull (its at-uri): the
+// commits base..head of branch in r, which the knot fetches.
+func (c *Client) SubmitPatch(ctx context.Context, r Repo, pull, base, head, branch string) (StrongRef, error) {
+	u, err := syntax.ParseATURI(pull)
+	if err != nil {
+		return StrongRef{}, err
+	}
+	return c.write(ctx, r, "org.tangled.review.submitPatch", map[string]any{
+		"repo": r.DID,
+		"patch": map[string]any{
+			"ticket":       u.RecordKey().String(),
+			"base":         map[string]any{"$type": "org.tangled.git.oid", "oid": base},
+			"head":         map[string]any{"$type": "org.tangled.git.oid", "oid": head},
+			"sourceRepo":   r.DID,
+			"sourceBranch": branch,
+		},
+	})
+}
+
+// Patch is one round of a pull request.
+type Patch struct {
+	URI    string
+	Ticket string // the pull request's record key
+	Base   string
+	Head   string
+	Branch string
+}
+
+// Patches lists the rounds of the pull request pull (its at-uri), read
+// from the repo's knot, in no particular order.
+func (c *Client) Patches(ctx context.Context, r Repo, pull string) ([]Patch, error) {
+	u, err := syntax.ParseATURI(pull)
+	if err != nil {
+		return nil, err
+	}
+	rkey := u.RecordKey().String()
+	type oid struct {
+		OID string `json:"oid"`
+	}
+	var out []Patch
+	cursor := ""
+	for {
+		var page struct {
+			Cursor  string `json:"cursor"`
+			Records []struct {
+				URI   string `json:"uri"`
+				Value struct {
+					Ticket string `json:"ticket"`
+					Base   oid    `json:"base"`
+					Head   oid    `json:"head"`
+					Source struct {
+						Branch string `json:"branch"`
+					} `json:"source"`
+				} `json:"value"`
+			} `json:"records"`
+		}
+		params := map[string]any{"repo": r.DID, "collection": "org.tangled.review.patch", "limit": 100}
+		if cursor != "" {
+			params["cursor"] = cursor
+		}
+		err := c.call("knot", "com.atproto.repo.listRecords (patches)", false, func() error {
+			return c.knot(r, "").Get(ctx, "com.atproto.repo.listRecords", params, &page)
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, rec := range page.Records {
+			if rec.Value.Ticket == rkey {
+				out = append(out, Patch{URI: rec.URI, Ticket: rkey, Base: rec.Value.Base.OID, Head: rec.Value.Head.OID, Branch: rec.Value.Source.Branch})
+			}
+		}
+		if page.Cursor == "" || page.Cursor == cursor || len(page.Records) == 0 {
+			return out, nil
+		}
+		cursor = page.Cursor
+	}
+}
+
+// Pulls lists a repo's pull requests (state "" for all), oldest first.
+func (c *Client) Pulls(ctx context.Context, r Repo, state string) ([]TicketView, error) {
+	params := map[string]any{"subject": r.DID}
+	if state != "" {
+		params["status"] = state
+	}
+	return pages[TicketView](ctx, c, "org.tangled.repo.listPulls", params)
+}
+
 // DefineLabel defines the label key in a repo, named name (e.g. key
 // "orange-plan", name "orange:plan"). It is keyed by key: if it's already
 // defined as asked, nothing is written; if it's defined differently, it's
@@ -565,7 +666,11 @@ func (c *Client) write(ctx context.Context, r Repo, method string, body map[stri
 		return StrongRef{}, err
 	}
 	var written map[string]any
-	err = c.call("knot", method+" ("+fmt.Sprint(body["collection"])+")", true, func() error {
+	what := method
+	if col, ok := body["collection"]; ok {
+		what += " (" + fmt.Sprint(col) + ")"
+	}
+	err = c.call("knot", what, true, func() error {
 		return c.knot(r, tok).Post(ctx, syntax.NSID(method), body, &written)
 	})
 	if err != nil {

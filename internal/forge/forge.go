@@ -228,6 +228,11 @@ func (p *Poller) syncRepo(ctx context.Context, c *tangled.Client, r service.Repo
 			if err := p.comments(ctx, c, r, tr, allowed, it, t); err != nil {
 				p.Log.Printf("%s#%d: reading comments: %v", r.Name, it.Number, err)
 			}
+			if it.Pull != nil {
+				if err := p.followPull(ctx, c, r, tr, allowed, it); err != nil {
+					p.Log.Printf("%s#%d: reading its pull request: %v", r.Name, it.Number, err)
+				}
+			}
 		}
 		p.show(ctx, c, r, tr, it, t)
 	}

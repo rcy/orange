@@ -390,8 +390,16 @@ func (s *Service) MarkHandled(repo string, n int, ref string, by domain.Actor) (
 	})
 }
 
+// LinkPull records the pull request (ref, its at-uri) the item's work is
+// reviewed in.
+func (s *Service) LinkPull(repo string, n int, ref string, by domain.Actor) (Item, error) {
+	return s.itemCommand(repo, n, func(id uuid.UUID) evoke.Command {
+		return domain.LinkPull{ID: id, Ref: ref, Actor: by}
+	})
+}
+
 // ItemByRef returns the item that came from ref (a Tangled issue's
-// at-uri), if any.
+// at-uri), or whose pull request it is, if any.
 func (s *Service) ItemByRef(ref string) (Item, bool) { return s.idx.itemByRef(ref) }
 
 // HasRef reports whether item id has taken in ref already.

@@ -45,6 +45,7 @@ type tangledWorld struct {
 	tickets  []map[string]any
 	comments []map[string]any
 	labels   map[string]string // defined labels: key -> name
+	patches  []map[string]any  // pull request rounds, as listRecords has them
 	n        int
 }
 
@@ -131,9 +132,26 @@ func (w *tangledWorld) serve(t *testing.T) *httptest.Server {
 		case "org.tangled.temp.repo.getRepoByName":
 			reply = map[string]any{"uri": "at://" + repoDID + "/sh.tangled.repo/self", "knot": srv.URL}
 		case "com.atproto.repo.listRecords":
-			reply = map[string]any{"records": []any{map[string]any{"uri": "at://" + repoDID + "/org.tangled.graph.collaborator/" + friend}}}
-		case "org.tangled.repo.listIssues":
-			reply = map[string]any{"items": w.tickets}
+			if q.Get("collection") == "org.tangled.review.patch" {
+				reply = map[string]any{"records": w.patches}
+			} else {
+				reply = map[string]any{"records": []any{map[string]any{"uri": "at://" + repoDID + "/org.tangled.graph.collaborator/" + friend}}}
+			}
+		case "org.tangled.repo.listIssues", "org.tangled.repo.listPulls":
+			items := []any{}
+			for _, t := range w.tickets {
+				if _, pull := t["value"].(map[string]any)["targetBranch"]; pull == (method == "org.tangled.repo.listPulls") {
+					items = append(items, t)
+				}
+			}
+			reply = map[string]any{"items": items}
+		case "org.tangled.review.submitPatch":
+			pt := body["patch"].(map[string]any)
+			w.n++
+			uri := "at://" + repoDID + "/org.tangled.review.patch/p" + strconv.Itoa(w.n)
+			w.patches = append(w.patches, map[string]any{"uri": uri, "value": map[string]any{"ticket": pt["ticket"], "base": pt["base"], "head": pt["head"],
+				"source": map[string]any{"branch": pt["sourceBranch"], "repo": pt["sourceRepo"]}}})
+			reply = map[string]any{"uri": uri, "cid": "cp" + strconv.Itoa(w.n)}
 		case "org.tangled.feed.listComments":
 			var items []any
 			for _, c := range w.comments {
@@ -185,6 +203,11 @@ func (w *tangledWorld) serve(t *testing.T) *httptest.Server {
 				rw.WriteHeader(400)
 				json.NewEncoder(rw).Encode(map[string]any{"error": "InvalidRequest", "message": fmt.Sprintf("The subject's strongRef CID is %v, but the record at %v now has version %v", subj["cid"], subj["uri"], cur)})
 				return
+			} else if body["collection"] == tangled.NSIDTicket {
+				n := 100 + len(w.tickets)
+				uri := "at://" + repoDID + "/" + tangled.NSIDTicket + "/" + strconv.Itoa(n)
+				w.tickets = append(w.tickets, map[string]any{"uri": uri, "cid": "cid-open", "author": botDID, "state": rec["state"], "value": rec})
+				reply = map[string]any{"uri": uri, "cid": "cid-open"}
 			} else if body["collection"] == tangled.NSIDComment {
 				w.n++
 				uri := "at://" + repoDID + "/" + tangled.NSIDComment + "/c" + strconv.Itoa(w.n)

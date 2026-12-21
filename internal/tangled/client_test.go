@@ -433,3 +433,44 @@ func TestSetDefaultBranch(t *testing.T) {
 		t.Errorf("calls = %+v; token %+v", calls, tok)
 	}
 }
+
+func TestPullAndPatch(t *testing.T) {
+	f, srv := newFake(t)
+	f.writes()
+	f.on["org.tangled.review.submitPatch"] = func(c call) (int, any) {
+		return 200, map[string]any{"uri": "at://" + repoDID + "/org.tangled.review.patch/bafyp", "cid": "bafyp"}
+	}
+	c, r := client(t, srv)
+	pull, err := c.CreatePull(context.Background(), r, "Add a README", "For #5.", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]any
+	for _, cr := range f.callsTo("com.atproto.repo.createRecord") {
+		if cr.Body["collection"] == NSIDTicket {
+			rec = cr.Body["record"].(map[string]any)
+		}
+	}
+	if rec["targetBranch"] != "main" || rec["state"] != "open" || rec["assignees"] != nil {
+		t.Errorf("pull record = %v", rec)
+	}
+	patch, err := c.SubmitPatch(context.Background(), r, pull.URI, "aaa", "bbb", "orange/5-readme")
+	if err != nil || patch.CID != "bafyp" {
+		t.Fatalf("patch = %+v, %v", patch, err)
+	}
+	sp := f.callsTo("org.tangled.review.submitPatch")
+	p := sp[0].Body["patch"].(map[string]any)
+	if sp[0].Body["repo"] != repoDID || sp[0].Auth != "Bearer svc-org.tangled.review.submitPatch" || p["ticket"] != "9" ||
+		p["base"].(map[string]any)["oid"] != "aaa" || p["head"].(map[string]any)["oid"] != "bbb" || p["sourceRepo"] != repoDID || p["sourceBranch"] != "orange/5-readme" {
+		t.Errorf("submitPatch = %+v", sp[0])
+	}
+	attested := false
+	for _, cr := range f.callsTo("com.atproto.repo.createRecord") {
+		if cr.Body["collection"] == NSIDAttestation && cr.Body["record"].(map[string]any)["subject"].(map[string]any)["cid"] == "bafyp" {
+			attested = true
+		}
+	}
+	if !attested {
+		t.Error("the patch wasn't attested")
+	}
+}
