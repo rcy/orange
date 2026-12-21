@@ -1,65 +1,72 @@
-// Orange queue: an item's state is `state:` in its frontmatter; events move
-// items between states. Items in progress live in .orange/; done items move
-// to .orange/completed/.
-// Edge labels are event names (the "/<event>" line recorded in the item;
-// older items may have "tx: <event>");
-// the table itself is workflow.Default in internal/workflow/workflow.go.
+// Orange's workflow: the states an item moves through, and the signals
+// that move it. The table itself is workflow.Default in internal/workflow;
+// the service (orange serve) applies it, recording each move in its event
+// log as a Transitioned event.
+// Fire a signal with `orange fire N <signal>` (or approve/revise/retry N).
+// Review and merge happen on the forge: orange pushes the item's branch and
+// waits in code-review until the branch lands.
 // Render: dot -Tsvg states.dot -o states.svg
 //
-// Node style  = who owns the state:
-//   red, bold        human: waiting for me (the "waiting for you" list,
-//                    "— your turn" in orange status)
-//   blue             tick's inbox: it picks work up from here
-//   gray, dashed     tick-owned, work in progress
-// Edge style  = who fires the event:
-//   solid black  tick
-//   bold green   me (add "/<event>" at the end of the item)
+// Node style  = who owns the state, and so acts next (status's owner column):
+//   red, bold        human: waiting for you ("waiting for you" in orange status)
+//   blue             engine's inbox: it picks work up from here
+//   gray, dashed     engine-owned, work in progress
+// Edge label  = the signal; edge style = who fires it:
+//   solid black  the engine
+//   bold green   you (orange fire / approve / revise / retry)
+//   purple       either (merged: the engine sees the branch land, or you say so)
 digraph orange {
   rankdir=LR;
   node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=11];
   edge [fontname="Helvetica", fontsize=9];
 
   // states
-  draft        [label="draft\n(my scratch)",                fillcolor="#eeeeee"];
-  plan         [label="plan\n\"plan this\"",                fillcolor="#cfe2ff"];
-  planning     [label="planning\nagent planning",           fillcolor="#f3f3f3", style="rounded,filled,dashed"];
-  planReview   [label="plan-review",                        fillcolor="#ffd6d6", penwidth=2];
-  build        [label="build\n\"build this\"",              fillcolor="#cfe2ff"];
-  split        [label="split\nparent waits on steps",       fillcolor="#f3f3f3", style="rounded,filled,dashed"];
-  building     [label="building\nagent implementing",       fillcolor="#f3f3f3", style="rounded,filled,dashed"];
-  buildBlocked [label="build-blocked",                      fillcolor="#ffd6d6", penwidth=2];
-  buildReview  [label="build-review",                       fillcolor="#ffd6d6", penwidth=2];
-  merge        [label="merge\n\"merge this\"",              fillcolor="#cfe2ff"];
-  mergeBlocked [label="merge-blocked",                      fillcolor="#ffd6d6", penwidth=2];
-  done         [label="done\nsquashed into main\n(completed/)", fillcolor="#d4edda", style="rounded,filled,dashed"];
+  draft        [label="draft\n(my scratch)",                    fillcolor="#eeeeee"];
+  plan         [label="plan\n\"plan this\"",                    fillcolor="#cfe2ff"];
+  planning     [label="planning\nagent planning",               fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  planBlocked  [label="plan-blocked",                           fillcolor="#ffd6d6", penwidth=2];
+  planReview   [label="plan-review",                            fillcolor="#ffd6d6", penwidth=2];
+  code         [label="code\n\"code this\"",                    fillcolor="#cfe2ff"];
+  split        [label="split\nsteps, one at a time",           fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  coding       [label="coding\nagent coding",                   fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  codeBlocked  [label="code-blocked",                           fillcolor="#ffd6d6", penwidth=2];
+  codeReview   [label="code-review\nbranch pushed;\nPR on the forge", fillcolor="#ffd6d6", penwidth=2];
+  mergeConflict  [label="merge-conflict\nthe base moved",        fillcolor="#cfe2ff"];
+  resolving      [label="merge-conflict-resolving\nagent merging", fillcolor="#f3f3f3", style="rounded,filled,dashed"];
+  done         [label="done\nmerged on the forge",              fillcolor="#d4edda", style="rounded,filled,dashed"];
+  abandoned    [label="abandoned\n(abandon, from any state\nbut done; cleaned up)", fillcolor="#eeeeee", style="rounded,filled,dashed"];
 
-  // my events
+  // my signals
   edge [color="#2e7d32", fontcolor="#2e7d32", penwidth=2];
-  draft        -> plan        [label="start"];
-  planReview   -> build       [label="approve"];
-  planReview   -> plan        [label="revise\n(after ## Feedback)"];
-  buildBlocked -> build       [label="retry\n(after ## Answers /\nresolving a conflict)"];
-  buildReview  -> build       [label="revise\n(after ## Feedback)"];
-  buildReview  -> merge       [label="approve"];
-  mergeBlocked -> merge       [label="retry\n(after fixing the cause)"];
+  draft        -> plan        [label="start\n(or assigned\non Tangled)"];
+  planBlocked  -> plan        [label="retry"];
+  planReview   -> code        [label="approve"];
+  planReview   -> plan        [label="revise\n(with feedback)"];
+  codeBlocked  -> code        [label="retry\n(with answers)"];
+  codeReview   -> code        [label="revise\n(with feedback)"];
+  codeReview   -> abandoned   [label="abandon\n(and from every\nother state)", style=dashed];
 
-  // tick's events
+  // the engine's signals
   edge [color="black", fontcolor="black", penwidth=1];
-  plan         -> planning    [label="start\n(claim, after: dep done)"];
-  planning     -> planReview  [label="done\n(## Plan or ## Split)"];
-  planning     -> plan        [label="fail\n(requeue)", style=dashed];
-  build        -> building    [label="start\n(claim a plan)"];
-  build        -> split       [label="split\n(children created)"];
-  build        -> buildBlocked [label="fail\n(split failed)", style=dashed];
-  building     -> buildReview [label="done\n(tests pass, committed)"];
-  building     -> buildBlocked [label="blocked\n(questions / failed /\nmerge conflict)", style=dashed];
-  merge        -> done        [label="done\n(sync, test, squash,\nclean up)"];
-  merge        -> mergeBlocked [label="blocked\n(unsafe / conflict /\ntests fail)", style=dashed];
-  split        -> done        [label="done\n(all children\ncompleted)"];
+  plan         -> planning    [label="start\n(claim)"];
+  planning     -> planReview  [label="done\n(plan)"];
+  planning     -> planBlocked [label="fail", style=dashed];
+  code         -> coding      [label="start\n(claim)"];
+  code         -> split       [label="split\n(an approved\nsplit)"];
+  code         -> codeBlocked [label="fail", style=dashed];
+  coding       -> codeReview  [label="done\n(tests pass,\ncommitted, pushed)"];
+  coding       -> codeBlocked [label="blocked\n(questions / failed)", style=dashed];
+  coding       -> mergeConflict [label="conflict\n(at the start)"];
+  codeReview   -> mergeConflict [label="conflict\n(the base moved)"];
+  mergeConflict -> resolving  [label="start\n(claim)"];
+  resolving    -> codeReview  [label="done\n(resolved, tests\npass, pushed)"];
+  resolving    -> code        [label="resume\n(then code)"];
+  resolving    -> codeBlocked [label="blocked", style=dashed];
+  split        -> done        [label="done\n(all steps\nmerged)"];
 
-  // a split spawns child items (not an event: new files, state: plan)
-  edge [color="#1565c0", fontcolor="#1565c0", style=dotted, penwidth=1.5];
-  build        -> plan        [label="spawn step items\n(parent:, after:)", constraint=false];
+  // either
+  edge [color="#6a1b9a", fontcolor="#6a1b9a", penwidth=2];
+  codeReview   -> done        [label="merged"];
 
-  { rank=same; planReview; buildBlocked; buildReview; mergeBlocked; }
+  { rank=same; planBlocked; planReview; codeBlocked; codeReview; }
 }

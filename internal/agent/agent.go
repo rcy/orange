@@ -5,6 +5,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,19 +32,23 @@ type Event struct {
 
 // Run describes one `claude -p` invocation.
 type Run struct {
-	Dir       string   // working directory
-	Stdin     string   // file piped on stdin (the item)
-	Prompt    string   // passed as the -p argument
-	LogPath   string   // stream-json output is copied here
-	Tools     []string // built-in tools that may exist (--tools)
-	InitExtra []string // tools other flags add (e.g. StructuredOutput)
-	Allowed   []string // --allowedTools permission rules, one per entry
-	Extra     []string // more flags
+	Ctx       context.Context       // if set, the agent is stopped when it's done
+	Bin       string                // the claude binary (default "claude"; tests use a fake)
+	Dir       string                // working directory
+	Input     string                // text piped on stdin (the item)
+	Prompt    string                // passed as the -p argument
+	OnMessage func(json.RawMessage) // if set, called with each stream-json message as it arrives
+	Tools     []string              // built-in tools that may exist (--tools)
+	InitExtra []string              // tools other flags add (e.g. StructuredOutput)
+	Allowed   []string              // --allowedTools permission rules, one per entry
+	Denied    []string              // --disallowedTools rules, besides MCP
+	Env       []string              // the environment; nil for orange's own
+	Extra     []string              // more flags
 	MaxTurns  string
 }
 
-// Start runs claude in an explicitly minimal environment, tees its
-// stream-json output to the log, and returns the final result event.
+// Start runs claude in an explicitly minimal environment, hands each
+// stream-json message to OnMessage, and returns the final result event.
 //
 //	--restricted          ignore user/project/local settings (inherited allow
 //	                      rules); confine file tools to the working directory
@@ -58,34 +63,31 @@ func (r Run) Start() (*Event, error) {
 		"--restricted",
 		"--tools", strings.Join(r.Tools, ","),
 		"--disallowedTools", "mcp__*",
+	}
+	args = append(args, r.Denied...)
+	args = append(args,
 		"--strict-mcp-config",
 		"--permission-mode", "dontAsk",
 		"--max-turns", r.MaxTurns,
 		"--output-format", "stream-json", "--verbose",
-	}
+	)
 	args = append(args, r.Extra...)
 	// Last, since the flag takes a variable number of values. Separate
 	// values, so a rule like Bash(cmd a,b:*) survives intact.
 	args = append(append(args, "--allowedTools"), r.Allowed...)
-	cmd := exec.Command("claude", args...)
+	bin := r.Bin
+	if bin == "" {
+		bin = "claude"
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = r.Dir
+	cmd.Env = r.Env
 	cmd.Stderr = os.Stderr
 	// Own process group, so an abort also kills anything claude spawned.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = 5 * time.Second
 
-	in, err := os.Open(r.Stdin)
-	if err != nil {
-		return nil, err
-	}
-	defer in.Close()
-	cmd.Stdin = in
-
-	logFile, err := os.Create(r.LogPath)
-	if err != nil {
-		return nil, err
-	}
-	defer logFile.Close()
+	cmd.Stdin = strings.NewReader(r.Input)
 
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -93,6 +95,23 @@ func (r Run) Start() (*Event, error) {
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("starting claude: %w", err)
+	}
+	exited := make(chan struct{})
+	defer close(exited)
+	if r.Ctx != nil {
+		go func() {
+			select {
+			case <-r.Ctx.Done():
+				// Stop it and everything it started; insist after a grace period.
+				syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+				select {
+				case <-time.After(5 * time.Second):
+					syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				case <-exited:
+				}
+			case <-exited:
+			}
+		}()
 	}
 
 	var (
@@ -104,9 +123,12 @@ func (r Run) Start() (*Event, error) {
 	for {
 		line, readErr := br.ReadBytes('\n')
 		if len(line) > 0 {
-			logFile.Write(line)
+			msg := bytes.TrimSpace(line)
+			if r.OnMessage != nil && json.Valid(msg) {
+				r.OnMessage(json.RawMessage(append([]byte{}, msg...)))
+			}
 			var ev Event
-			if json.Unmarshal(bytes.TrimSpace(line), &ev) == nil {
+			if json.Unmarshal(msg, &ev) == nil {
 				switch {
 				case ev.Type == "system" && ev.Subtype == "init" && !sawInit:
 					sawInit = true
