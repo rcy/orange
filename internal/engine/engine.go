@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/google/uuid"
+
 	"orange/internal/domain"
 	"orange/internal/gitutil"
 	"orange/internal/service"
@@ -39,7 +41,8 @@ type Engine struct {
 	actor domain.Actor
 	log   *log.Logger
 
-	noAccount bool // logged that there's no account, so there's no work
+	noAccount bool                 // logged that there's no account, so there's no work
+	splitErr  map[uuid.UUID]string // the last failure logged per split item
 }
 
 // Me is the actor the engine acts as.
@@ -57,7 +60,7 @@ func New(svc *service.Service, cfg Config) *Engine {
 	if l == nil {
 		l = log.Default()
 	}
-	return &Engine{svc: svc, cfg: cfg, actor: Me, log: l}
+	return &Engine{svc: svc, cfg: cfg, actor: Me, log: l, splitErr: map[uuid.UUID]string{}}
 }
 
 // Run recovers interrupted items, then works until ctx is done: a pass on
@@ -110,8 +113,9 @@ func (e *Engine) listen(ctx context.Context, wake chan<- struct{}) {
 	}
 }
 
-// Step does all the work there is now, one item at a time: it plans every
-// item in plan and codes every item in code, and if checkMerges, checks
+// Step does all the work there is now, one item at a time: it starts the
+// next step of every split that's ready for one, plans every item in plan
+// and codes every item in code, and if checkMerges, checks
 // items in code-review for merged branches. It returns when there is
 // nothing left to do (or ctx is done).
 func (e *Engine) Step(ctx context.Context, checkMerges bool) {
@@ -130,6 +134,7 @@ func (e *Engine) Step(ctx context.Context, checkMerges bool) {
 		e.noAccount = false
 	}
 	fetched := map[string]bool{} // repos fetched this step
+	e.splits()
 	for ctx.Err() == nil {
 		it, ok := e.next()
 		if !ok {

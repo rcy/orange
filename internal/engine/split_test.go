@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
 	"orange/internal/agent/agenttest"
+	"orange/internal/domain"
 	"orange/internal/service"
 )
 
@@ -92,4 +94,84 @@ func (w *world) repo(t *testing.T) service.Repo {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// TestSplitSteps: an approved split's steps are made and started one at a
+// time, each after the one before it is done; then the split is done.
+func TestSplitSteps(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	p := w.split(t, 2)
+	if _, err := w.svc.Fire("app", p.Number, "approve", me, "plan-review", nil); err != nil {
+		t.Fatal(err)
+	}
+	plan := agenttest.Result(map[string]any{"kind": "plan", "plan": "## Summary\n\nAdd it."}, 0)
+	w.fake.Respond(agenttest.Init(), plan)
+	w.eng.Step(ctx, false) // code → split
+	w.eng.Step(ctx, false) // step 1 made, started and planned
+	p = w.get(t, p.Number)
+	if p.State != "split" || len(p.Children) != 1 {
+		t.Fatalf("parent: %s, children %+v", p.State, p.Children)
+	}
+	one := w.get(t, p.Children[0].Number)
+	if one.State != "plan-review" || one.Title != "Step 1" || one.Step != 1 || one.Parent.Number != p.Number ||
+		!strings.Contains(one.Body, "Add s1.txt.") || !strings.Contains(one.Body, "Step 1 of 2 of #1") || !strings.Contains(one.Body, "**Step 1** (this one)") {
+		t.Errorf("step 1: %s %q %+v\n%s", one.State, one.Title, one.Parent, one.Body)
+	}
+	if s := lastSection(p); s.Kind != "steps" || s.Body != fmt.Sprintf("Step 1 of 2 is #%d.", one.Number) {
+		t.Errorf("parent's note: %+v", s)
+	}
+	again, err := w.svc.NewStep(ctx, p, 1, Me)
+	if err != nil || again.ID != one.ID {
+		t.Errorf("NewStep again: %v, %d", err, again.Number)
+	}
+
+	// Nothing more until step 1 is done.
+	w.eng.Step(ctx, false)
+	if p = w.get(t, p.Number); len(p.Children) != 1 {
+		t.Fatalf("step 2 made early: %+v", p.Children)
+	}
+	w.svc.Fire("app", one.Number, "abandon", me, "", nil)
+	w.eng.Step(ctx, false)
+	w.eng.Step(ctx, false)
+	p = w.get(t, p.Number)
+	notes := 0
+	for _, s := range p.Sections {
+		if s.Heading == "Step 1 abandoned" {
+			notes++
+		}
+	}
+	if p.State != "split" || len(p.Children) != 1 || notes != 1 {
+		t.Errorf("after step 1 was abandoned: %s, %d children, %d notes", p.State, len(p.Children), notes)
+	}
+}
+
+// TestSplitDone: when the last step is done, so is the split.
+func TestSplitDone(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	p := w.split(t, 2)
+	w.svc.Fire("app", p.Number, "approve", me, "plan-review", nil)
+	w.fake.Respond(agenttest.Init(), agenttest.Result(map[string]any{"kind": "plan", "plan": "A plan."}, 0))
+	w.eng.Step(ctx, false)
+	for k := 1; k <= 2; k++ {
+		w.eng.Step(ctx, false)
+		p = w.get(t, p.Number)
+		if len(p.Children) != k {
+			t.Fatalf("step %d: children %+v", k, p.Children)
+		}
+		c := p.Children[k-1]
+		// Merged by hand, from wherever it is.
+		w.svc.Fire("app", c.Number, "approve", me, "plan-review", nil)
+		w.svc.Fire("app", c.Number, "start", Me, "code", nil)
+		w.svc.Fire("app", c.Number, "done", Me, "coding", &domain.Section{Kind: "implemented", Body: "did it"})
+		if _, err := w.svc.Fire("app", c.Number, "merged", me, "code-review", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.eng.Step(ctx, false)
+	p = w.get(t, p.Number)
+	if s := lastSection(p); p.State != "done" || s.Heading != "Done" || !strings.Contains(s.Body, "All 2 steps are done: #2, #3.") {
+		t.Errorf("parent: %s %+v", p.State, s)
+	}
 }
